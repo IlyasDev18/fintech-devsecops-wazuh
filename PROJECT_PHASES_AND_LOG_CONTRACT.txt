@@ -1,0 +1,388 @@
+================================================================================
+ FinGuard - Project Phases and Log Format Contract
+================================================================================
+ Source: FinGuard_Project_Brief.pdf
+ Purpose: (1) split the project into 4 phases, (2) analyze and propose the log
+          format contract that links the app, Nginx and Wazuh.
+
+
+################################################################################
+ PART A - PROJECT PHASES
+################################################################################
+
+ Why not the brief's 8 sequential steps?
+ The brief's biggest risk is integration time, and it asks to get Wazuh
+ ingesting logs "as early as possible". Running the 8 steps in order would put
+ the first log in Wazuh at step 5. These four phases build a thin working
+ version of the whole chain first (threat -> log -> SIEM), then make each layer
+ deeper.
+
+--------------------------------------------------------------------------------
+ PHASE 1 - Foundation and end-to-end skeleton                 (~20% of time)
+--------------------------------------------------------------------------------
+ Goal: prove the full chain works with almost no features.
+
+ Work:
+   - Threat model draft: scope, data flow diagram, STRIDE table, ranked top
+     threats.
+   - LOG FORMAT CONTRACT v1 (see Part B): event types, fields, and the rule
+     each event feeds.
+   - Tiny app: register + login only, writing JSON logs.
+   - docker-compose with 3 networks (attacker-net, app-net, monitoring-net),
+     fixed IPs, Nginx in front, X-Forwarded-For passed and logged.
+   - Wazuh in its own compose stack, with the agent reading the app and Nginx
+     logs.
+   - ONE decoder/rule (failed login), tested with wazuh-logtest.
+
+ Done when: a failed login from an attacker container shows as a Wazuh alert
+            with the attacker's real IP.
+ Deliverables: threat model draft, log contract v1, skeleton repo.
+
+--------------------------------------------------------------------------------
+ PHASE 2 - Secure build and DevSecOps                         (~30% of time)
+--------------------------------------------------------------------------------
+ Goal: finish the app securely and automate the checks around it.
+
+ Work:
+   - App features: accounts, transfers, history, admin.
+     Ownership checks (against IDOR), transfer validation and limits, role
+     checks. EVERY rejection is logged according to the contract.
+   - CI (GitHub Actions): Semgrep/Bandit, Gitleaks, Trivy (dependencies and
+     image) as a FAILING gate. Standard scope adds Hadolint and Checkov.
+   - Hardening: non-root containers, Docker secrets, read-only filesystems
+     where possible, a database reachable only from app-net, Nginx TLS and
+     rate limiting, Docker Bench run with notes.
+   - Threat model: fill in the mapping from each threat to its control.
+
+ Done when: a branch with a hardcoded secret fails the pipeline, the clean
+            branch deploys, and every endpoint writes logs that follow the
+            contract.
+ Deliverables: app repo, CI config and sample reports, hardened compose and
+               notes.
+ Note on RAM: start Wazuh only when you need it (indexer heap capped at
+              1-2 GB).
+
+--------------------------------------------------------------------------------
+ PHASE 3 - Detection engineering and attack simulation        (~30% of time)
+--------------------------------------------------------------------------------
+ Goal: write the correlation rules and the attacks that trigger them. This is
+       the core of the project.
+
+ Work:
+   - Decoders and rules: about 5 for Minimum scope, 8-10 for Standard (see the
+     rule map in Part B, section B6).
+   - 2-3 attacker containers, each with its own fixed IP.
+   - Simulation folder: one script per threat, each stating which alert it
+     expects. Include a deliberate SLOW brute force that stays under the
+     threshold (the demo's detection gap).
+   - Add MITRE ATT&CK IDs to each rule.
+
+ Done when: each script runs from an attacker container, fails against the
+            app, and produces its expected alert, or is recorded as missed.
+ Deliverables: monitoring repo (decoders and rules), simulation folder.
+
+--------------------------------------------------------------------------------
+ PHASE 4 - Evaluation, tuning and delivery                    (~20% of time)
+--------------------------------------------------------------------------------
+ Goal: prove the system works, be honest about its limits, and present it.
+
+ Work:
+   - Coverage matrix: threat -> attack -> rule -> result (detected / missed /
+     fixed) -> MITRE ID.
+   - Close the gaps: tune thresholds, add a rule for the slow brute force,
+     handle false positives, then re-test.
+   - Stretch work, only if time is left: ZAP for DAST, Wazuh active response,
+     Falco, a second attack round with evasion.
+   - Final report (architecture, method, findings, limitations, decision log),
+     demo script and rehearsal.
+
+ Deliverables: coverage matrix, tuned rules, final report, live demo.
+
+--------------------------------------------------------------------------------
+ Scope by phase (if time runs short)
+--------------------------------------------------------------------------------
+   Minimum : P2 without Hadolint/Checkov, P3 stops at ~5 rules, P4 has no
+             stretch work.
+   Standard: P2 adds Hadolint/Checkov + Docker Bench, P3 has 8-10 rules and
+             2-3 attackers, P4 has a coverage matrix with MITRE IDs.
+   Stretch : P4 adds ZAP, active response, Falco, a second attack round, and
+             Wazuh on a separate machine.
+
+ Habits for every phase: keep the learning log and decision log from day 1.
+ Keep the app tiny.
+
+
+################################################################################
+ PART B - LOG FORMAT CONTRACT: ANALYSIS AND PROPOSAL
+################################################################################
+
+--------------------------------------------------------------------------------
+ B1. Requirements the contract must meet (taken from the brief)
+--------------------------------------------------------------------------------
+   R1  Decoupling: the app only writes logs and does not know Wazuh exists.
+       The contract is the ONLY interface between the app and the SIEM.
+   R2  Every rejected action is logged. The app blocks attacks, so the SIEM
+       can only see attack PATTERNS through rejection events.
+   R3  Correlation-friendly: the rules need "N events from the same IP / user
+       in T seconds", "different account IDs" and "a success after failures".
+       So the fields must be stable and easy to group on.
+   R4  The real client IP: logged from X-Forwarded-For, trusted only when the
+       request comes from the Nginx IP.
+   R5  Traceability: alert -> rule -> threat. Every event type maps to a
+       threat ID in the threat model.
+   R6  Deterministic and parseable: one JSON object per line, no free-text
+       parsing.
+   R7  Secure logging: no secrets or sensitive data in logs, and no log
+       injection.
+
+--------------------------------------------------------------------------------
+ B2. Key design decisions
+--------------------------------------------------------------------------------
+ D1  Format: JSON Lines (one compact JSON object per line, UTF-8).
+     Wazuh has a built-in JSON decoder (localfile log_format "json"), so no
+     custom regex decoder is needed for app logs. This removes the "fiddly XML
+     decoder" risk the brief warns about.
+
+ D2  Transport: the app writes to a dedicated file on a volume
+     (e.g. /var/log/finguard/app.json), and the agent tails that host path.
+     Avoid making Wazuh read the Docker json-file driver logs: they wrap each
+     line as {"log":"<escaped json>","stream":"stdout",...}, so the app JSON
+     is double-encoded and much harder to decode. (stdout can still be used
+     for humans; the file is the contract channel.)
+
+ D3  Field naming: use Wazuh's static field names where possible.
+     When a JSON key matches a Wazuh static field (srcip, srcuser, dstuser,
+     url, action, status, id, protocol...), Wazuh can use it with
+     same_srcip / same_user etc. For everything else, use same_field /
+     different_field (available in Wazuh 4.x).
+     => Name the client IP "srcip" (not "client_ip"). Confirm this with
+        wazuh-logtest in Phase 1; it is the first thing to check.
+
+ D4  Flat structure for correlation keys. Keep srcip, user, event_type and
+     outcome at the top level (no nesting) so rules stay simple
+     (e.g. <field name="event_type">auth.login</field>). Nested objects are
+     fine only for extra context that no rule groups on.
+
+ D5  Closed vocabulary. event_type, outcome and reason are values from a
+     fixed list (an enum in code), never free text. Rules match exact strings,
+     and a typo in the app silently breaks a rule. Put the enum in ONE file
+     that the app imports and the docs reference.
+
+ D6  Request correlation. Nginx generates $request_id and sends it as
+     X-Request-ID, and the app logs it as request_id. One attack request can
+     then be followed across the Nginx and app logs.
+
+ D7  Versioning. Every line has "schema":"finguard.v1". If fields change,
+     bump the version so the rules can be updated knowingly.
+
+ D8  Timestamps in ISO 8601 UTC with milliseconds (2026-12-03T10:15:30.123Z).
+     All containers must use UTC to avoid broken correlation windows.
+
+--------------------------------------------------------------------------------
+ B3. Common envelope (present on EVERY app event)
+--------------------------------------------------------------------------------
+   Field        Type     Example                     Notes
+   -----------  -------  --------------------------  -------------------------
+   schema       string   "finguard.v1"               contract version
+   ts           string   "2026-12-03T10:15:30.123Z"  UTC, ISO 8601
+   app          string   "finguard-api"              source service
+   event_type   string   "auth.login"                closed enum (B4)
+   outcome      string   "success" | "failure"       closed enum
+   reason       string   "bad_password"              closed enum, "" on success
+   severity     string   "info"|"warning"|"high"     the app's own view
+   srcip        string   "172.20.0.11"               real client IP (R4)
+   user         string   "alice" | "-"               authenticated user or "-"
+   user_id      int|null 42                          null if unauthenticated
+   role         string   "customer"|"admin"|"-"
+   method       string   "POST"
+   path         string   "/api/accounts/{id}"        ROUTE TEMPLATE, not raw
+   status       int      403                         HTTP status returned
+   request_id   string   "a3f1c9..."                 from Nginx X-Request-ID
+   user_agent   string   "python-requests/2.31"      truncated to 256 chars
+   threat_id    string   "T03"                       link to threat model (R5)
+
+   Why "path" is the route template: rules should group on the endpoint, not
+   on every URL. The actual target ID goes into its own field (e.g.
+   target_account_id), which is what IDOR detection needs.
+
+--------------------------------------------------------------------------------
+ B4. Event catalog (event-specific fields are added to the envelope)
+--------------------------------------------------------------------------------
+ auth.login                 outcome: success | failure
+     reasons: bad_password, unknown_user, account_locked, rate_limited
+     extra:   attempted_user (string; the username that was TRIED)
+     feeds:   brute force / credential stuffing, success after failures
+
+ auth.logout                outcome: success
+ auth.register              outcome: success | failure
+     reasons: validation_error, duplicate_user
+ auth.token                 outcome: failure
+     reasons: invalid_token, expired_token, malformed_token
+     feeds:   token tampering / session abuse
+
+ account.access             outcome: success | failure
+     reasons: not_owner, not_found
+     extra:   target_account_id (int)
+     feeds:   IDOR probing (failures with DIFFERENT target_account_id)
+
+ transfer.create            outcome: success | failure
+     reasons: negative_amount, zero_amount, over_limit,
+              insufficient_funds, same_account, not_owner,
+              rate_limited, duplicate_request
+     extra:   amount (decimal as string, e.g. "-50.00"),
+              currency, from_account_id, to_account_id
+     feeds:   transfer abuse
+
+ admin.access               outcome: success | failure
+     reasons: forbidden_role, unauthenticated
+     feeds:   privilege escalation attempt
+
+ input.validation           outcome: failure
+     reasons: schema_error, suspicious_pattern
+     extra:   field (the parameter name only, NOT its value)
+     feeds:   supports the web-attack rules (optional)
+
+ app.lifecycle              outcome: success
+     reasons: startup, shutdown, config_loaded
+     feeds:   baseline / tamper evidence (an unexpected restart)
+
+--------------------------------------------------------------------------------
+ B5. Example lines (one object per line in the real file)
+--------------------------------------------------------------------------------
+{"schema":"finguard.v1","ts":"2026-12-03T10:15:30.123Z","app":"finguard-api","event_type":"auth.login","outcome":"failure","reason":"bad_password","severity":"warning","srcip":"172.20.0.11","user":"-","user_id":null,"role":"-","method":"POST","path":"/api/auth/login","status":401,"request_id":"a3f1c9e2","user_agent":"python-requests/2.31","threat_id":"T01","attempted_user":"alice"}
+
+{"schema":"finguard.v1","ts":"2026-12-03T10:16:02.511Z","app":"finguard-api","event_type":"account.access","outcome":"failure","reason":"not_owner","severity":"warning","srcip":"172.20.0.12","user":"bob","user_id":7,"role":"customer","method":"GET","path":"/api/accounts/{id}","status":403,"request_id":"b81d00aa","user_agent":"python-requests/2.31","threat_id":"T03","target_account_id":1043}
+
+{"schema":"finguard.v1","ts":"2026-12-03T10:17:45.900Z","app":"finguard-api","event_type":"transfer.create","outcome":"failure","reason":"negative_amount","severity":"warning","srcip":"172.20.0.12","user":"bob","user_id":7,"role":"customer","method":"POST","path":"/api/transfers","status":422,"request_id":"c02e77f1","user_agent":"python-requests/2.31","threat_id":"T04","amount":"-50.00","currency":"EUR","from_account_id":12,"to_account_id":13}
+
+--------------------------------------------------------------------------------
+ B6. Event -> Wazuh rule map (rule IDs in the custom range 100100+)
+--------------------------------------------------------------------------------
+ ID      Name                         Logic (base rule + correlation)        MITRE
+ ------  ---------------------------  -------------------------------------  ---------
+ 100100  FinGuard app event (base)    decoded_as json, app=finguard-api      -
+ 100110  Login failure                event_type=auth.login, outcome=failure -
+ 100111  Brute force from one IP      100110 x10 in 120s, same_srcip         T1110.001
+ 100112  Credential stuffing          100110 x10 in 120s, same_srcip,        T1110.004
+                                      different_field attempted_user
+ 100113  Success after brute force    auth.login success +                   T1110
+                                      if_matched_sid 100111, same_srcip
+ 100114  Slow brute force (Phase 4)   100110 x20 in 3600s, same_srcip        T1110.001
+                                      (closes the demo gap)
+ 100120  Access denied (IDOR single)  account.access failure not_owner       -
+ 100121  IDOR probing                 100120 x5 in 300s, same_field user,    T1087 /
+                                      different_field target_account_id      T1190*
+ 100130  Transfer rejected            transfer.create failure                -
+ 100131  Transfer abuse               100130 x5 in 120s, same_field user     T1657*
+ 100140  Admin access denied          admin.access failure                   -
+ 100141  Privilege escalation try     100140 x3 in 300s, same_srcip          T1068*
+ 100150  Token tampering              auth.token failure x5 in 120s          T1550*
+ 1002xx  Nginx: SQLi/XSS, scanner UA  from Nginx JSON access log (B7)        T1190,
+                                                                             T1595
+ Infra   FIM on app dir, Docker       built-in syscheck + docker-listener    T1565,
+         events, unexpected process   rules, plus custom children            T1610
+
+ (*) Approximate ATT&CK mappings. Logical/business abuse has no exact
+     technique. Write the justification in the coverage matrix; that is the
+     honest approach the brief asks for.
+
+ Thresholds (10 in 2 min, etc.) come from the brief and are a starting point.
+ Tuning them is the Phase 4 work.
+
+--------------------------------------------------------------------------------
+ B7. Nginx access log contract (the second log feed)
+--------------------------------------------------------------------------------
+ Use a JSON log_format so it uses the same JSON decoder as the app:
+
+   log_format finguard_json escape=json
+     '{"schema":"finguard.nginx.v1",'
+     '"ts":"$time_iso8601",'
+     '"app":"nginx",'
+     '"srcip":"$remote_addr",'
+     '"method":"$request_method",'
+     '"url":"$request_uri",'
+     '"status":$status,'
+     '"bytes":$body_bytes_sent,'
+     '"rt":$request_time,'
+     '"user_agent":"$http_user_agent",'
+     '"request_id":"$request_id"}';
+
+   proxy_set_header X-Request-ID     $request_id;
+   proxy_set_header X-Forwarded-For  $remote_addr;   # overwrite, don't append
+
+ Notes:
+   - Nginx is the edge, so $remote_addr IS the attacker container IP. Set
+     X-Forwarded-For to it (do not append the client-supplied header, which
+     would let attackers spoof their IP).
+   - escape=json is essential: attack payloads (quotes, </script>) would
+     otherwise break the JSON and hide the attack from the SIEM.
+   - Here "url" is the RAW URI, unlike the app's route template. The web
+     attack rules (SQLi/XSS signatures) need the raw payload, so they belong
+     on the Nginx feed.
+   - Rate-limit rejections (429) also show here, which is useful evidence for
+     brute force.
+
+--------------------------------------------------------------------------------
+ B8. Secure logging rules (part of the contract)
+--------------------------------------------------------------------------------
+   NEVER log: passwords (even failed ones, which are often typos of the real
+              password), tokens/JWTs, session cookies, full request bodies,
+              DB connection strings.
+   Minimize : no full names or IBAN-like numbers. Internal integer IDs are
+              enough.
+   Injection: always build log lines with a JSON serializer (json.dumps /
+              a structured logger), never string concatenation. Truncate
+              user-controlled strings (user_agent, attempted_user) to a max
+              length.
+   Trust    : read srcip from X-Forwarded-For ONLY if the TCP peer is the
+              Nginx fixed IP (e.g. uvicorn --proxy-headers
+              --forwarded-allow-ips=<nginx_ip>). Otherwise use the peer IP.
+   Integrity: put the log directory under Wazuh FIM (syscheck) so deleting
+              or editing logs raises an alert. The app container mounts it
+              append-only by convention, and only the app user can write.
+   Rotation : rotate by size (e.g. logrotate or RotatingFileHandler). The
+              Wazuh agent follows rotated files.
+
+--------------------------------------------------------------------------------
+ B9. Risks and open questions to settle in Phase 1
+--------------------------------------------------------------------------------
+   1. Confirm with wazuh-logtest that "srcip" from the JSON decoder works with
+      same_srcip. If not, fall back to same_field srcip everywhere.
+   2. Check that different_field is supported in your Wazuh version (needed
+      for IDOR and credential stuffing).
+   3. Decide the app framework (FastAPI recommended: Pydantic validation gives
+      clean reasons like negative_amount for free, and middleware can build
+      the envelope once).
+   4. Logging failures and successes doubles the volume. That is fine at this
+      scale, and successes are REQUIRED for the "success after brute force"
+      rule.
+   5. Keep the enum list (event_type / reason) small. Every new value needs
+      a rule decision: feed a rule, or explicitly "context only".
+
+--------------------------------------------------------------------------------
+ B10. Implementation sketch (for Phase 1)
+--------------------------------------------------------------------------------
+   - One module, e.g. app/security_log.py:
+       * EventType / Outcome / Reason enums
+       * log_event(event_type, outcome, reason="", **extra) that fills the
+         envelope from the request context (srcip, user, request_id, route)
+   - A middleware stores request_id, srcip and route template in a context
+     variable, so business code only calls:
+         log_event(EventType.TRANSFER, Outcome.FAILURE,
+                   Reason.NEGATIVE_AMOUNT, amount=str(amount), ...)
+   - Unit tests: assert that each rejection path emits exactly one event with
+     the expected event_type and reason. These tests ARE the contract test
+     and can run in CI.
+   - Wazuh agent ossec.conf:
+       <localfile>
+         <log_format>json</log_format>
+         <location>/var/log/finguard/app.json</location>
+       </localfile>
+       <localfile>
+         <log_format>json</log_format>
+         <location>/var/log/finguard/nginx_access.json</location>
+       </localfile>
+
+================================================================================
+ End of document
+================================================================================
