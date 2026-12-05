@@ -1,0 +1,141 @@
+# FinGuard application stack (Phase 1).
+# The Wazuh SIEM is a SEPARATE compose project in ../monitoring.
+# The only link between them: the agent's WAZUH_MANAGER address (ports 1514/1515).
+#
+#   attacker-net 172.28.10.0/24 : attackers + Nginx (the only entry point)
+#   app-net      172.28.20.0/24 : Nginx + app + Postgres (internal: no internet, no host access)
+#   agent-net                   : the Wazuh agent, which only needs to reach the manager
+
+name: finguard
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  restart: unless-stopped
+
+services:
+  db:
+    <<: *hardening
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: finguard
+      POSTGRES_DB: finguard
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    # Postgres entrypoint needs these to set up and drop to the postgres user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    volumes:
+      - db_data:/var/lib/postgresql/data   # named volume (cannot live on /mnt/c)
+    networks:
+      app-net:
+        ipv4_address: 172.28.20.30
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finguard -d finguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    <<: *hardening
+    build: ../app
+    image: finguard/app:dev
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_USER: finguard
+      DB_NAME: finguard
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      LOG_FILE: /var/log/finguard/app.json
+      TRUSTED_PROXY_IP: 172.28.20.10
+    secrets: [db_password, jwt_secret]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - ./logs/app:/var/log/finguard
+    networks:
+      app-net:
+        ipv4_address: 172.28.20.20
+
+  nginx:
+    <<: *hardening
+    image: nginxinc/nginx-unprivileged:stable-alpine
+    depends_on: [app]
+    ports:
+      - "127.0.0.1:8080:8080"   # for your browser; simulations must use attacker containers
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./logs/nginx:/var/log/nginx-json
+    networks:
+      attacker-net:
+        ipv4_address: 172.28.10.10
+      app-net:
+        ipv4_address: 172.28.20.10
+
+  attacker1:
+    <<: *hardening
+    build: ../simulations
+    image: finguard/attacker:dev
+    command: ["sleep", "infinity"]
+    environment:
+      TARGET: http://172.28.10.10:8080
+    volumes:
+      - ../simulations:/sims:ro
+    networks:
+      attacker-net:
+        ipv4_address: 172.28.10.11
+
+  attacker2:
+    <<: *hardening
+    image: finguard/attacker:dev
+    depends_on: [attacker1]   # reuses the image built by attacker1
+    command: ["sleep", "infinity"]
+    environment:
+      TARGET: http://172.28.10.10:8080
+    volumes:
+      - ../simulations:/sims:ro
+    networks:
+      attacker-net:
+        ipv4_address: 172.28.10.12
+
+  wazuh-agent:
+    <<: *hardening
+    build:
+      context: ./agent
+      args:
+        WAZUH_VERSION: ${WAZUH_VERSION:-4.14.11}
+    image: finguard/wazuh-agent:${WAZUH_VERSION:-4.14.11}
+    environment:
+      WAZUH_MANAGER: ${WAZUH_MANAGER:-host.docker.internal}
+      WAZUH_AGENT_NAME: finguard-docker-host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL]
+    volumes:
+      - ./logs:/logs:ro
+      - agent_keys:/keystore   # keeps the enrollment key across restarts
+    networks: [agent-net]
+
+networks:
+  attacker-net:
+    ipam:
+      config: [{subnet: 172.28.10.0/24}]
+  app-net:
+    internal: true
+    ipam:
+      config: [{subnet: 172.28.20.0/24}]
+  agent-net: {}
+
+volumes:
+  db_data:
+  agent_keys:
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  jwt_secret:
+    file: ./secrets/jwt_secret.txt

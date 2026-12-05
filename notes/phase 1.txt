@@ -1,0 +1,511 @@
+================================================================================
+ FinGuard - PHASE 1 NOTES: Foundation and end-to-end skeleton
+================================================================================
+ Dates     : 2026-12-03 -> 2026-12-04
+ Status    : DONE - full chain verified (attack -> app log -> agent -> Wazuh alert)
+ Location  : ~/siem-devsecops inside WSL Ubuntu (THIS is the live copy, see section 15)
+ Last update: 2026-12-04, after the migration to WSL
+ Phase goal: prove the whole chain works with almost no features:
+             threat -> rejection -> JSON log -> SIEM rule -> alert
+
+
+################################################################################
+ 1. WHAT WAS DONE (CHECKLIST)
+################################################################################
+
+ [x] Project split into 4 phases (PROJECT_PHASES_AND_LOG_CONTRACT.txt, Part A)
+ [x] Log format contract analysed (same file, Part B) and written as the spec
+     (docs/log-contract.md)
+ [x] Threat model draft: scope, assets, DFD (mermaid), trust boundaries,
+     STRIDE table T01-T13, ranked top threats, accepted risks
+     (docs/threat-model.md)
+ [x] FinGuard API (FastAPI): register, login, me, health
+ [x] Security event logger = log contract in code (app/finguard/security_log.py)
+ [x] 21 automated tests (behaviour + log contract), all passing
+ [x] Hardened Docker deployment: 3 networks, fixed IPs, non-root, cap_drop ALL,
+     Docker secrets, read-only app filesystem, internal app network
+ [x] Nginx reverse proxy with JSON access log, real client IP, request IDs
+ [x] Wazuh agent container (reads logs read-only, ships to the manager)
+ [x] Wazuh SIEM (official single-node, pinned 4.14.11) as a SEPARATE stack
+ [x] 8 custom Wazuh rules (100100-100200), first correlation rules working
+ [x] 2 attacker containers + brute force simulation script
+ [x] Decision log (D-001..D-010) and learning log (19 entries)
+ [x] Repo MIGRATED into WSL (~/siem-devsecops), real Linux permissions enforced,
+     everything re-verified from there (see section 15)
+ [x] Git: WSL git from now on; files staged, NOT committed yet
+
+
+################################################################################
+ 2. ENVIRONMENT
+################################################################################
+
+ Host        : Windows 10 Pro, 24 GB RAM, 8 CPUs
+ Docker      : Docker Engine 29.1.3 installed INSIDE WSL2 Ubuntu 24.04
+               (NOT Docker Desktop -> "docker" does not exist in PowerShell)
+ Compose     : v2.40.3 (installed: sudo apt install docker-compose-v2;
+               the old docker-compose v1.29 is deprecated, do not use it)
+ WSL memory  : ~11.6 GB (default = half of host RAM). Enough for everything.
+ Kernel      : vm.max_map_count = 1048576 (Wazuh indexer needs >= 262144)
+ Git         : WSL git (core.fileMode=true). Identity = your WSL git config.
+               .gitattributes forces LF. Do NOT use Windows git on this repo.
+ Editor      : VS Code with the WSL extension: in Ubuntu, cd ~/siem-devsecops && code .
+ Python      : tests run in a python:3.13-slim container (no host install needed)
+
+ Where things live:
+   Repo (code)          : ~/siem-devsecops   (= /home/ilyas/siem-devsecops, ext4 in WSL)
+                          from Windows: \\wsl.localhost\Ubuntu\home\ilyas\siem-devsecops
+   Official Wazuh files : ~/finguard-siem/wazuh-docker   (WSL filesystem, NOT in repo)
+   Docker / git commands: always from WSL (Ubuntu terminal)
+   OLD copy (pre-migration, frozen, do not edit or run):
+                          C:\Users\pc\Documents\creative_work\siem-devsecops
+                          STALE: lacks the full dependency pins (rebuilding the
+                          app from it -> HTTP 500 everywhere), the agent key fix
+                          and all doc updates. It also holds a copy of the
+                          secrets -> delete it once the WSL copy is committed.
+
+
+################################################################################
+ 3. ARCHITECTURE
+################################################################################
+
+ Two independent compose projects:
+   "finguard"      -> deploy/docker-compose.yml        (application stack)
+   "finguard-siem" -> official Wazuh single-node + monitoring/docker-compose.override.yml
+
+                 attacker-net 172.28.10.0/24
+   +-------------+     +-------------+
+   | attacker1   |     | attacker2   |
+   | .11         |     | .12         |
+   +------+------+     +------+------+
+          |                   |
+          +---------+---------+
+                    | HTTP :8080
+             +------+------+   (also published on 127.0.0.1:8080 for the browser)
+             |   Nginx     |  .10 on attacker-net
+             | unprivileged|  .10 on app-net
+             +------+------+
+                    | X-Forwarded-For = $remote_addr, X-Request-ID
+                 app-net 172.28.20.0/24  (internal: no internet, no host access)
+             +------+------+        +-------------+
+             | FinGuard API| -----> | PostgreSQL  |
+             | .20 :8000   |  SQL   | .30 :5432   |
+             +------+------+        +-------------+
+                    |
+          writes JSON lines              Nginx writes JSON lines
+                    v                            v
+       deploy/logs/app/app.json      deploy/logs/nginx/access.json
+                    \                            /
+                     +---- read-only mount -----+
+                                  |
+                         +--------+--------+   agent-net
+                         |  Wazuh agent    |
+                         +--------+--------+
+                                  | host.docker.internal (172.17.0.1) :1514/:1515
+                                  v
+           +------------------------------------------------+
+           | finguard-siem: wazuh.manager | indexer | dashboard |
+           | https://localhost (dashboard)                     |
+           +------------------------------------------------+
+
+ Containers and IPs
+ ------------------------------------------------------------------------------
+ Service      Image                                    Network : IP
+ attacker1    finguard/attacker:dev (built)            attacker-net 172.28.10.11
+ attacker2    finguard/attacker:dev                    attacker-net 172.28.10.12
+ nginx        nginxinc/nginx-unprivileged:stable-alpine attacker-net 172.28.10.10
+                                                       app-net      172.28.20.10
+ app          finguard/app:dev (built, python:3.13-slim) app-net    172.28.20.20
+ db           postgres:17-alpine                       app-net      172.28.20.30
+ wazuh-agent  finguard/wazuh-agent:4.14.11 (built)     agent-net    (dynamic)
+ wazuh.*      wazuh/wazuh-{manager,indexer,dashboard}:4.14.11  (own compose project)
+
+ Decoupling (requirement from the brief)
+ - The app has NO idea Wazuh exists. It only writes JSON lines to a file.
+ - The only link is WAZUH_MANAGER in the agent (default host.docker.internal).
+   Moving Wazuh to another machine = change that one value.
+ - The two stacks start/stop independently. If Wazuh is down, the agent just
+   retries every 20 s and the app keeps working.
+
+ Ports on the host
+   127.0.0.1:8080  FinGuard via Nginx (browser only; host traffic shows as the
+                   gateway IP, so simulations must run from attacker containers)
+   443             Wazuh dashboard
+   1514 / 1515     Wazuh agent events / enrollment
+   9200, 55000     Wazuh indexer / API (published by the official compose)
+
+
+################################################################################
+ 4. APPLICATION (app/)
+################################################################################
+
+ Stack: FastAPI 0.165.1, uvicorn 0.55.0, SQLAlchemy 2.1.9, psycopg 3.3.9,
+        argon2-cffi 25.1.0, PyJWT 2.15.1
+ Pins : requirements.txt pins the direct AND the transitive dependencies
+        (e.g. opentelemetry-api==1.45.3; 1.46.0 breaks fastapi 0.165.1).
+        When upgrading anything: rebuild + run the tests before committing.
+
+ Files
+   finguard/main.py          app, middleware (request ID, security headers),
+                             validation error handler, /health, lifespan
+   finguard/auth.py          /api/auth/register, /login, /me + token dependency
+   finguard/security_log.py  THE LOG CONTRACT: enums, envelope, log_event()
+   finguard/security.py      Argon2id hashing, JWT create/decode
+   finguard/config.py        settings from env; secrets read from *_FILE
+   finguard/db.py            engine, session, init_db (waits for Postgres)
+   finguard/models.py        User (id, username, password_hash, role, created_at)
+   tests/                    conftest + test_auth.py + test_log_contract.py
+
+ Endpoints
+   POST /api/auth/register   201 | 409 duplicate | 422 validation
+   POST /api/auth/login      200 + JWT | 401 generic error
+   GET  /api/auth/me         200 | 401 (missing / malformed / expired / invalid token)
+   GET  /health              200
+   (No /docs, /redoc, /openapi.json in the deployed app)
+
+ Security controls implemented
+   - Argon2id password hashing
+   - Same response for "unknown user" and "bad password" (no enumeration),
+     plus a dummy hash check so both take the same time
+   - Username: 3-32 chars [A-Za-z0-9_.-], stored lowercase; password 12-128 chars
+   - Strict schemas (extra fields rejected)
+   - JWT HS256, 15 min TTL, exp/iat/sub/iss required, algorithm list fixed
+     (blocks alg=none / algorithm confusion)
+   - Real client IP only trusted from Nginx (--forwarded-allow-ips 172.28.20.10)
+   - Request ID from Nginx accepted only if it matches [A-Za-z0-9-]{8,64}
+   - Headers: X-Content-Type-Options nosniff, Cache-Control no-store,
+     no Server header
+   - Every rejection logs exactly one event (enforced by tests)
+
+
+################################################################################
+ 5. LOG FORMAT CONTRACT (summary - full spec in docs/log-contract.md)
+################################################################################
+
+ Feed 1: app  -> deploy/logs/app/app.json      schema "finguard.v1"
+ Feed 2: nginx-> deploy/logs/nginx/access.json schema "finguard.nginx.v1"
+ Format: JSON Lines (one object per line), read by Wazuh with log_format json
+         -> NO custom decoder needed
+
+ Envelope (every app event):
+   schema, ts (UTC ms, Z), app, event_type, outcome, reason, severity, srcip,
+   user, user_id, role, method, path (ROUTE TEMPLATE), status, request_id,
+   user_agent (max 256), threat_id
+
+ Events implemented in Phase 1
+   auth.login        success/failure  bad_password, unknown_user   +attempted_user  T01
+   auth.register     success/failure  duplicate_user               +attempted_user  T02
+   auth.token        failure          missing/malformed/expired/invalid_token       T06
+   input.validation  failure          schema_error                 +fields (names)  T07
+   app.lifecycle     success          startup, shutdown                             T10
+ Defined for Phase 2 (enum exists, not used yet): account.access, transfer.create,
+   admin.access, auth.logout
+
+ Secure logging rules
+   - built with json.dumps -> newlines/quotes escaped -> no forged log lines
+     (tested with an injection payload)
+   - log_event() REFUSES keys: password, token, access_token, secret,
+     authorization, cookie...
+   - validation errors log field NAMES only, never values
+   - strings truncated to 256 chars
+
+ Example (real line from the test run):
+ {"schema":"finguard.v1","ts":"2026-12-04T01:32:39.532Z","app":"finguard-api",
+  "event_type":"auth.login","outcome":"failure","reason":"bad_password",
+  "severity":"warning","srcip":"172.28.10.11","user":"-","user_id":null,
+  "role":"-","method":"POST","path":"/api/auth/login","status":401,
+  "request_id":"c6e2d56e1cb41875c7c2204cf1f718b7","user_agent":"finguard-sim/1.0",
+  "threat_id":"T01","attempted_user":"victim_alice"}
+
+ !! Wazuh field mapping (verified with wazuh-logtest 4.14.11):
+    srcip  -> srcip    (so <same_srcip /> works)
+    user   -> dstuser  (use $(dstuser) in rule descriptions, NOT $(user))
+    other keys keep their name (data.event_type, data.reason, ...)
+
+
+################################################################################
+ 6. DEPLOYMENT HARDENING (deploy/docker-compose.yml)
+################################################################################
+
+ All services : no-new-privileges, cap_drop ALL, restart unless-stopped
+ app          : runs as uid 10001, read_only filesystem + tmpfs /tmp
+ nginx        : unprivileged image (uid 101), listens on 8080, server_tokens off,
+                client_max_body_size 64k, X-Forwarded-For OVERWRITTEN (not appended)
+ db           : not reachable from attacker-net (app-net internal), named volume,
+                password from Docker secret
+ caps added back only where entrypoints need them:
+                db    -> CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID
+                agent -> same + KILL
+ Secrets      : deploy/secrets/db_password.txt, jwt_secret.txt   (git-ignored)
+                generated + locked by: scripts/init_host.sh
+                folder 0700 (only your user), files 0644 (read by 2 container users)
+ Log folders  : deploy/logs/app owned by uid 10001 (app), deploy/logs/nginx by
+                uid 101 (nginx): only the producing container can write; you and
+                the agent can only read. Set by scripts/init_host.sh.
+ Agent        : logs mounted read-only; enrollment key kept in volume agent_keys
+                and re-synced every 15 s by entrypoint.sh (so a restart reuses
+                the same agent ID instead of "Duplicate agent name").
+                Reset if ever stuck: manage_agents -r <ID> on the manager +
+                docker volume rm finguard_agent_keys + restart the agent.
+
+
+################################################################################
+ 7. SIEM (monitoring/)
+################################################################################
+
+ Files
+   setup.sh                    clone wazuh-docker v4.14.11 -> ~/finguard-siem,
+                               generate indexer certificates
+   up.sh / down.sh             start / stop the SIEM (down -v also deletes data)
+   reload-rules.sh             test ruleset (wazuh-analysisd -t) + restart manager
+   logtest.sh                  run tests/logtest-samples.jsonl through wazuh-logtest
+   common.sh                   shared vars (WAZUH_VERSION, WAZUH_DIR, compose cmd)
+   docker-compose.override.yml mounts our rules file + indexer heap 1 GB
+   rules/finguard_rules.xml    custom rules
+
+ Rules (Phase 1)
+ ID      Level  Trigger                                           MITRE
+ 100100  0      base: JSON with schema finguard.v1                -
+ 100110  5      auth.login failure                                -
+ 100111  10     100110 x10 in 120 s, same srcip (brute force)     T1110.001
+ 100112  3      auth.login success                                -
+ 100113  12     100112 after 100111 within 300 s, same srcip      T1110
+ 100150  4      auth.token failure                                -
+ 100160  3      input.validation failure                          -
+ 100170  3      app.lifecycle (startup/shutdown)                  -
+ 100200  0      base: JSON with schema finguard.nginx.v1          -
+
+ Dashboard: https://localhost  (self-signed cert)  default admin / SecretPassword
+            -> CHANGE BEFORE ANY DEMO
+            Threat Hunting -> filter: rule.groups: finguard
+
+
+################################################################################
+ 8. RESULTS (verified)
+################################################################################
+
+ R1 Unit / contract tests: 21 passed (app/, pytest)
+
+ R2 Brute force end-to-end (attacker2, 172.28.10.12, 12 wrong passwords + real one)
+    Rule     Count  Level  MITRE      Alert
+    100110   11     5                 login failure for 'victim_bob' from 172.28.10.12
+    100111   1      10     T1110.001  brute force - 10+ failed logins in 2 minutes
+    100113   1      12     T1110      successful login for 'victim_bob' after a brute force
+    (12 failures = 11 x 100110 + the 10th one raised as 100111)
+
+ R3 Real client IP: both feeds log 172.28.10.11 / .12, not the proxy IP
+
+ R4 IP spoofing blocked: attacker2 sent "X-Forwarded-For: 1.2.3.4"
+    -> logged srcip = 172.28.10.12 (the real one)
+
+ R5 Network isolation: attacker1 -> 172.28.20.30:5432 = connection refused/timeout
+
+ R6 Decoupling: agent kept retrying while Wazuh was down, then enrolled
+    by itself once the manager started (ID 001 then; ID 003 after the
+    migration reset - the current one)
+
+ R7 wazuh-logtest: sample lines hit 100110, 100112, 100150, 100200 as expected
+
+ R8 Dashboard reachable from Windows browser: https://localhost -> HTTP 200
+
+ R9 Same results reproduced AFTER the migration from ~/siem-devsecops
+    (attacker1 / victim_dan: 100110 x11, 100111 x1, 100113 x1; 21/21 tests)
+
+ R10 File permissions enforced (only possible since the migration):
+    host user cannot write deploy/logs/app, nginx can write its own log,
+    deploy/secrets is drwx------
+
+
+################################################################################
+ 9. HOW TO RUN (all inside WSL, from the repo folder)
+################################################################################
+
+ Open a terminal: Windows Terminal -> Ubuntu (NOT PowerShell)
+ cd ~/siem-devsecops
+
+ Open the code: code .      (VS Code bottom-left must show "WSL: Ubuntu";
+                             later: File -> Open Recent -> siem-devsecops [WSL: Ubuntu])
+ Do NOT open \\wsl.localhost\... in a normal Windows VS Code window, and do
+ NOT open the old C:\ copy.
+
+ First time only (on a new machine / fresh clone; Docker must be running):
+   scripts/init_host.sh
+   cd monitoring && ./setup.sh && cd ..
+
+ Start:
+   monitoring/up.sh
+   cd deploy && docker compose up -d --build
+
+ Attack:
+   docker compose exec attacker1 python /sims/brute_force.py --setup --crack
+   options: --user NAME --attempts N --delay SEC --real-password PW
+
+ Use the app / see alerts (from Windows, unchanged by the migration):
+   App       : http://localhost:8080   (API only: /health, /api/auth/register,
+               /api/auth/login, /api/auth/me)
+   Dashboard : https://localhost -> Threat Hunting -> rule.groups:finguard
+
+ Watch:
+   tail -f deploy/logs/app/app.json      (readable by you, writable only by the app)
+   docker compose logs -f wazuh-agent
+   docker exec finguard-siem-wazuh.manager-1 /var/ossec/bin/agent_control -l
+   docker exec finguard-siem-wazuh.manager-1 tail -f /var/ossec/logs/alerts/alerts.json
+
+ After editing rules:
+   monitoring/logtest.sh && monitoring/reload-rules.sh
+
+ Tests (in a throwaway Linux container, nothing to install):
+   docker run --rm -v "$PWD/app:/src:ro" python:3.13-slim sh -c \
+     "cp -r /src /tmp/app && cd /tmp/app && pip install -q -r requirements-dev.txt && pytest"
+
+ Stop:
+   docker compose -f deploy/docker-compose.yml down
+   monitoring/down.sh          (add -v to also wipe Wazuh data)
+   Images stay cached -> next start takes seconds.
+   Do NOT run "docker system prune -a" (re-downloads ~8 GB of Wazuh images).
+
+
+################################################################################
+ 10. KEY DECISIONS (full text in docs/decision-log.md)
+################################################################################
+
+ D-001 FastAPI + SQLAlchemy + PostgreSQL
+ D-002 Security events as JSON Lines in a dedicated file (not Docker's json-file
+       logs, which double-encode)
+ D-003 Official Wazuh single-node, pinned 4.14.11, files in ~/finguard-siem,
+       our changes only in an override file
+ D-004 Agent as a container reaching the manager via host ports (not a shared
+       docker network). Revisit in Phase 3 (host agent for Docker events / FIM)
+ D-005 (superseded by D-010) Docker Engine in WSL2, repo on the Windows drive
+ D-006 (superseded by D-010) no Linux file permissions on /mnt/c
+ D-007 Phase 1 = HTTP only, no rate limiting (both come in Phase 2)
+ D-008 Argon2id + short-lived JWT with fixed algorithm
+ D-009 Unprivileged images everywhere, caps added back only where needed
+ D-010 Repo moved to ~/siem-devsecops (WSL ext4), WSL git only, real
+       permissions on secrets and log folders
+
+
+################################################################################
+ 11. PROBLEMS HIT AND LESSONS (full table in docs/learning-log.md)
+################################################################################
+
+ - "docker" not found on Windows -> Docker Engine lives inside WSL; run there.
+ - "docker compose" unknown -> install docker-compose-v2.
+ - (Before the migration) Bind mounts on /mnt/c work, BUT: no Linux
+   permissions, Postgres data must use a named volume, and shell scripts must
+   have LF line endings (.gitattributes). This led to the move to WSL (D-010).
+ - On ext4, permissions are real: log folders must belong to the container
+   users -> scripts/init_host.sh.
+ - The first Wazuh start was slow because of IMAGE DOWNLOADS (~8 GB unpacked),
+   not the git clone (14 MB).
+ - Deleting the wazuh-docker folder while containers ran -> exit code 127.
+   Reinstalled in ~/finguard-siem (WSL filesystem: certificate ownership works).
+ - Certificate generator prints "find: command not found" -> harmless.
+ - wazuh-logtest -q hides the output -> removed -q from logtest.sh.
+ - Wazuh maps "user" to dstuser -> rules use $(dstuser).
+ - host.docker.internal with extra_hosts host-gateway works on native Docker
+   Engine (resolves to 172.17.0.1).
+ - Unpinned TRANSITIVE dependency broke the app on rebuild (opentelemetry-api
+   1.46.0 vs fastapi 0.165.1 -> every request 500). Now the full tree is pinned.
+ - Agent enrollment key went stale after a re-enrollment -> "Invalid ID" /
+   "Duplicate name". Entrypoint now keeps the saved key in sync.
+ - Editing from Windows via \\wsl.localhost resets the executable bit.
+
+
+################################################################################
+ 12. LIMITATIONS / ACCEPTED RISKS (to state honestly in the report)
+################################################################################
+
+ - HTTP only between attackers and Nginx (TLS in Phase 2)
+ - No rate limiting / lockout yet: brute force is detected, not slowed
+ - /register returns 409 for an existing username (enumeration) - accepted
+ - Secret FILES are 0644 (folder is 0700): Compose without swarm bind-mounts
+   secrets with host modes and two container users must read them
+ - Code lives inside the WSL virtual disk: push to a remote = the backup
+ - requirements.txt pins the full tree but has no hashes yet (Phase 2: lock file)
+ - Wazuh runs on the same machine (logical, not physical, separation)
+ - Wazuh default passwords still in place
+ - DB schema created with create_all (no migrations yet)
+ - Agent runs its entrypoint as root inside its container (Wazuh requirement);
+   capabilities are trimmed
+
+
+################################################################################
+ 13. OPEN ITEMS BEFORE / AT THE START OF PHASE 2
+################################################################################
+
+ [ ] COMMIT from WSL: 37 files are staged on top of the "first push" commit
+     (git add -A && git commit -m "Phase 1: ...")
+     Check identity first: git config user.name   (currently "ils")
+ [ ] Once the WSL copy is committed (and pushed), delete or archive the old
+     C:\Users\pc\Documents\creative_work\siem-devsecops copy to avoid confusion
+ [ ] Change Wazuh default passwords
+ [ ] Optional: push to GitHub/GitLab (needed for the CI pipeline in Phase 2;
+     gitlab-runner is already installed in WSL if GitLab CI is chosen)
+ [ ] Decide CI platform: GitHub Actions or GitLab CI
+
+ Phase 2 scope (reminder)
+   - Accounts, transfers, history, admin + their log events
+     (account.access, transfer.create, admin.access)
+   - CI gate: Semgrep/Bandit, Gitleaks, Trivy (+ Hadolint/Checkov for Standard)
+   - Nginx TLS + rate limiting, Docker Bench run, hardening notes
+   - Threat model: fill control column for T03, T04, T05, T08, T09, T12
+
+
+################################################################################
+ 14. FILE MAP
+################################################################################
+
+ siem-devsecops/
+ |- FinGuard_Project_Brief.pdf          original brief
+ |- PROJECT_PHASES_AND_LOG_CONTRACT.txt phases + log contract analysis
+ |- README.md                           quick start
+ |- .gitattributes / .gitignore
+ |- notes/phase 1.txt                   this file
+ |- app/        Dockerfile, requirements*.txt, pytest.ini, finguard/, tests/
+ |- deploy/     docker-compose.yml, nginx/nginx.conf, agent/ (Dockerfile,
+ |              entrypoint.sh, ossec.conf.template), logs/ (app, nginx),
+ |              secrets/ (git-ignored)
+ |- monitoring/ setup/up/down/reload-rules/logtest .sh, common.sh,
+ |              docker-compose.override.yml, rules/, tests/
+ |- simulations/ Dockerfile, common.py, brute_force.py
+ |- scripts/    init_host.sh (secrets + permissions), init_secrets.py
+ |- docs/       threat-model.md, log-contract.md, decision-log.md, learning-log.md
+
+
+################################################################################
+ 15. MIGRATION TO WSL (2026-12-04)
+################################################################################
+
+ From : C:\Users\pc\Documents\creative_work\siem-devsecops  (/mnt/c, Windows git)
+ To   : ~/siem-devsecops                                   (ext4, WSL git)
+
+ Steps done
+   1. Stopped both stacks with "down" (no -v): DB, Wazuh data and images kept
+   2. rsync of the whole repo incl. .git (history + staged changes) and secrets
+   3. Permissions normalised (dirs 755, files 644, +x from the git index),
+      git config core.fileMode=true, core.ignorecase=false
+   4. scripts/init_host.sh: secrets folder 0700, log folders owned by the
+      container users (10001 app, 101 nginx)
+   5. Both stacks restarted from the new path (all mounts now /home/ilyas/...)
+
+ Problems found and fixed during the migration
+   - Agent stale enrollment key ("Invalid ID 001" / "Duplicate name")
+     -> entrypoint fix + agent re-enrolled as ID 003
+   - App 500 on every request after rebuild (opentelemetry-api 1.46.0)
+     -> full dependency tree pinned in app/requirements.txt
+
+ Verified after migration
+   - 9 containers up; all bind mounts point to /home/ilyas/siem-devsecops
+   - Agent ID 003 Active; saved key in sync with the live key
+   - Brute force (attacker1, victim_dan): 100110 x11, 100111 x1 (T1110.001),
+     100113 x1 (T1110)
+   - wazuh-logtest: 100110, 100112, 100150, 100200
+   - 21/21 tests pass in a python:3.13-slim container
+   - Permissions enforced: your user CANNOT write deploy/logs/app ("Permission
+     denied"), nginx (uid 101) CAN write its log; deploy/secrets is drwx------
+   - From Windows: http://localhost:8080/health -> 200, https://localhost -> 200
+   - git status: same staged files, no false mode changes
+
+================================================================================
+ End of Phase 1 notes
+================================================================================

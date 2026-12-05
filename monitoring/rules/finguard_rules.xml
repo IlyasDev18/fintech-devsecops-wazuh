@@ -1,0 +1,91 @@
+<!--
+  FinGuard custom Wazuh rules (IDs 100100-100299).
+  Input: JSON lines from the log contract (docs/log-contract.md), decoded by
+  Wazuh's built-in JSON decoder, so no custom decoder is needed.
+  NOTE: Wazuh's JSON decoder maps the key "user" to the static field dstuser,
+  so descriptions use $(dstuser). "srcip" maps to srcip (same_srcip works).
+  Each rule names its threat (docs/threat-model.md) and MITRE technique.
+  Test with:  monitoring/logtest.sh  (wraps wazuh-logtest)
+-->
+
+<group name="finguard,">
+
+  <!-- ===================== Application feed (finguard.v1) ===================== -->
+
+  <rule id="100100" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="schema">^finguard.v1$</field>
+    <description>FinGuard: application security event</description>
+  </rule>
+
+  <!-- T01: credential brute force / stuffing -->
+  <rule id="100110" level="5">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.login$</field>
+    <field name="outcome">^failure$</field>
+    <description>FinGuard: login failure for '$(attempted_user)' from $(srcip) ($(reason))</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <rule id="100112" level="3">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.login$</field>
+    <field name="outcome">^success$</field>
+    <description>FinGuard: login success for '$(dstuser)' from $(srcip)</description>
+    <group>authentication_success,</group>
+  </rule>
+
+  <rule id="100111" level="10" frequency="10" timeframe="120">
+    <if_matched_sid>100110</if_matched_sid>
+    <same_srcip />
+    <description>FinGuard: brute force - 10+ failed logins from $(srcip) in 2 minutes</description>
+    <mitre>
+      <id>T1110.001</id>
+    </mitre>
+    <group>authentication_failures,</group>
+  </rule>
+
+  <rule id="100113" level="12" timeframe="300">
+    <if_sid>100112</if_sid>
+    <if_matched_sid>100111</if_matched_sid>
+    <same_srcip />
+    <description>FinGuard: successful login for '$(dstuser)' from $(srcip) after a brute force</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_success,</group>
+  </rule>
+
+  <!-- T06: token tampering (single event, correlated in Phase 3) -->
+  <rule id="100150" level="4">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.token$</field>
+    <field name="outcome">^failure$</field>
+    <description>FinGuard: rejected token from $(srcip) ($(reason))</description>
+  </rule>
+
+  <!-- T07: input validation failure (context for web-attack rules) -->
+  <rule id="100160" level="3">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^input.validation$</field>
+    <description>FinGuard: invalid input on $(path) from $(srcip) (fields: $(fields))</description>
+  </rule>
+
+  <!-- T10: app restarts are worth seeing (unexpected restart = possible tampering) -->
+  <rule id="100170" level="3">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^app.lifecycle$</field>
+    <description>FinGuard: application $(reason)</description>
+  </rule>
+
+  <!-- ======================== Nginx feed (finguard.nginx.v1) ======================== -->
+
+  <rule id="100200" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="schema">^finguard.nginx.v1$</field>
+    <description>FinGuard: Nginx access</description>
+  </rule>
+
+  <!-- Phase 3 adds SQLi/XSS signatures, scanner user agents and 4xx bursts here. -->
+
+</group>

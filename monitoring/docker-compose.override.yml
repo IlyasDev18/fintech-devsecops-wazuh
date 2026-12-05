@@ -1,0 +1,23 @@
+# FinGuard additions on top of the official Wazuh single-node stack
+# (cloned by setup.sh into ./wazuh-docker). Used by up.sh:
+#   docker compose -f wazuh-docker/single-node/docker-compose.yml -f docker-compose.override.yml ...
+# FINGUARD_MON_DIR is exported by the scripts (absolute path of this folder).
+#
+# restart: "no" overrides upstream's `restart: always`, so the SIEM does not
+# come back on its own every time WSL/Docker starts. Start it with up.sh,
+# stop it with down.sh.
+
+services:
+  wazuh.manager:
+    restart: "no"
+    volumes:
+      - ${FINGUARD_MON_DIR}/rules/finguard_rules.xml:/var/ossec/etc/rules/finguard_rules.xml
+
+  wazuh.indexer:
+    restart: "no"
+    environment:
+      # The indexer is the heavy part: cap the JVM heap (brief: 1-2 GB).
+      - "OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g"
+
+  wazuh.dashboard:
+    restart: "no"
