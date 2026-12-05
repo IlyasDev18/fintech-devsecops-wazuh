@@ -1,4 +1,4 @@
-# FinGuard application stack (Phase 1).
+# FinGuard application stack (Phase 2: hardened, TLS at the edge).
 # The Wazuh SIEM is a SEPARATE compose project in ../monitoring.
 # The only link between them: the agent's WAZUH_MANAGER address (ports 1514/1515).
 #
@@ -14,6 +14,10 @@ x-hardening: &hardening
   cap_drop:
     - ALL
   restart: unless-stopped
+  pids_limit: 200            # fork-bomb protection (Docker Bench 5.29)
+  logging:                   # bounded stdout logs (the contract logs are separate files)
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
 
 services:
   db:
@@ -26,6 +30,10 @@ services:
     secrets: [db_password]
     # Postgres entrypoint needs these to set up and drop to the postgres user.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    read_only: true
+    tmpfs: [/tmp, /var/run/postgresql]
+    mem_limit: 512m
+    cpus: 1.0
     volumes:
       - db_data:/var/lib/postgresql/data   # named volume (cannot live on /mnt/c)
     networks:
@@ -55,6 +63,10 @@ services:
     secrets: [db_password, jwt_secret]
     read_only: true
     tmpfs: [/tmp]
+    mem_limit: 512m
+    # Argon2 hashes with 4 parallel lanes: a 1-CPU quota made the kernel throttle
+    # them (0.14 s -> 1.3 s per login). 4 CPUs keeps logins fast but still capped.
+    cpus: 4.0
     volumes:
       - ./logs/app:/var/log/finguard
     networks:
@@ -64,12 +76,25 @@ services:
   nginx:
     <<: *hardening
     image: nginxinc/nginx-unprivileged:stable-alpine
-    depends_on: [app]
+    depends_on:
+      app:
+        condition: service_healthy
     ports:
-      - "127.0.0.1:8080:8080"   # for your browser; simulations must use attacker containers
+      - "127.0.0.1:8443:8443"   # HTTPS, for your browser; simulations must use attacker containers
+      - "127.0.0.1:8080:8080"   # redirects to HTTPS
+    secrets: [tls_cert, tls_key]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 128m
+    cpus: 0.5
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./logs/nginx:/var/log/nginx-json
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/nginx-health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     networks:
       attacker-net:
         ipv4_address: 172.28.10.10
@@ -81,8 +106,14 @@ services:
     build: ../simulations
     image: finguard/attacker:dev
     command: ["sleep", "infinity"]
-    environment:
-      TARGET: http://172.28.10.10:8080
+    environment: &attacker_env
+      TARGET: https://172.28.10.10:8443
+      REQUESTS_CA_BUNDLE: /run/secrets/ca_cert   # verify the server like a normal client
+      CURL_CA_BUNDLE: /run/secrets/ca_cert
+    secrets: [ca_cert]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
     volumes:
       - ../simulations:/sims:ro
     networks:
@@ -94,8 +125,11 @@ services:
     image: finguard/attacker:dev
     depends_on: [attacker1]   # reuses the image built by attacker1
     command: ["sleep", "infinity"]
-    environment:
-      TARGET: http://172.28.10.10:8080
+    environment: *attacker_env
+    secrets: [ca_cert]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
     volumes:
       - ../simulations:/sims:ro
     networks:
@@ -115,6 +149,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL]
+    mem_limit: 512m
     volumes:
       - ./logs:/logs:ro
       - agent_keys:/keystore   # keeps the enrollment key across restarts
@@ -139,3 +174,9 @@ secrets:
     file: ./secrets/db_password.txt
   jwt_secret:
     file: ./secrets/jwt_secret.txt
+  tls_cert:
+    file: ./secrets/tls/server.crt
+  tls_key:
+    file: ./secrets/tls/server.key
+  ca_cert:
+    file: ./secrets/tls/ca.crt

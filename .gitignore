@@ -21,3 +21,6 @@ __pycache__/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Security gate reports (scripts/security_gate.sh); curated samples live in docs/reports/
+/reports/

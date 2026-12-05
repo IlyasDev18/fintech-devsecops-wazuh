@@ -2,7 +2,8 @@
 # One-time (idempotent) host preparation for the application stack:
 #   1. generate secrets if missing
 #   2. lock down the secrets folder
-#   3. give each log folder to the container user that writes it
+#   3. create the TLS CA + Nginx certificate if missing (scripts/init_tls.sh)
+#   4. give each log folder to the container user that writes it
 #
 # Needs a Linux filesystem (WSL home or native Linux). On /mnt/c, chmod/chown
 # have no effect (see docs/decision-log.md D-006).
@@ -18,6 +19,8 @@ python3 scripts/init_secrets.py
 chmod 700 deploy/secrets
 chmod 644 deploy/secrets/*.txt
 
+scripts/init_tls.sh
+
 # Log folders: only the producing container user may write.
 #   app   -> uid 10001 (app/Dockerfile)
 #   nginx -> uid 101   (nginx-unprivileged)
@@ -30,4 +33,4 @@ docker run --rm -v "$ROOT/deploy/logs:/logs" alpine:3 sh -c '
 '
 
 echo "Host prepared:"
-ls -ld deploy/secrets deploy/logs/app deploy/logs/nginx
+ls -ld deploy/secrets deploy/secrets/tls deploy/logs/app deploy/logs/nginx

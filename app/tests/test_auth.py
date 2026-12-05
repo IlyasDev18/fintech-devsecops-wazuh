@@ -2,15 +2,9 @@
 
 from datetime import timedelta
 
-from conftest import LOG_FILE, STRONG_PASSWORD
+from conftest import LOG_FILE, STRONG_PASSWORD, bearer, login_token, only
 
 from finguard.security import create_access_token
-
-
-def only(events, event_type):
-    matching = [e for e in events if e["event_type"] == event_type]
-    assert len(matching) == 1, f"expected exactly one {event_type}, got {matching}"
-    return matching[0]
 
 
 def test_register_success(client, username, events):
@@ -75,7 +69,7 @@ def test_me_malformed_token(client, events):
 
 
 def test_me_expired_token(client, events):
-    token = create_access_token(1, "customer", ttl=timedelta(seconds=-5))
+    token = create_access_token(1, "customer", ttl=timedelta(seconds=-60))  # beyond the 10 s leeway
     r = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 401
     assert only(events(), "auth.token")["reason"] == "expired_token"
@@ -85,3 +79,61 @@ def test_me_valid_token(client, registered):
     token = client.post("/api/auth/login", json={"username": registered, "password": STRONG_PASSWORD}).json()["access_token"]
     r = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200 and r.json()["username"] == registered
+
+
+def test_register_opens_an_account_with_demo_balance(client, customer):
+    _, headers, account_id = customer
+    accounts = client.get("/api/accounts", headers=headers).json()
+    assert accounts == [{"id": account_id, "currency": "EUR", "balance": "1000.00"}]
+
+
+def test_register_cannot_choose_role(client, username, events):
+    # Mass assignment (T05): extra="forbid" refuses the field instead of ignoring it.
+    r = client.post("/api/auth/register",
+                    json={"username": username, "password": STRONG_PASSWORD, "role": "admin"})
+    assert r.status_code == 422
+    assert only(events(), "input.validation")["fields"] == "role"
+
+
+def test_lockout_after_repeated_failures(client, registered, events):
+    # conftest sets LOGIN_LOCKOUT_THRESHOLD=5
+    for _ in range(5):
+        assert client.post("/api/auth/login", json={"username": registered, "password": "bad"}).status_code == 401
+    # Even the RIGHT password is now refused, with the same generic answer.
+    r = client.post("/api/auth/login", json={"username": registered, "password": STRONG_PASSWORD})
+    assert r.status_code == 401
+    assert r.json() == {"detail": "Invalid username or password"}
+    logins = [e for e in events() if e["event_type"] == "auth.login"]
+    assert [e["reason"] for e in logins] == ["bad_password"] * 5 + ["account_locked"]
+    assert logins[4]["lockout_started"] is True and logins[4]["severity"] == "high"
+
+
+def test_success_resets_failure_counter(client, registered):
+    for _ in range(4):
+        client.post("/api/auth/login", json={"username": registered, "password": "bad"})
+    login_token(client, registered)  # resets
+    for _ in range(4):
+        client.post("/api/auth/login", json={"username": registered, "password": "bad"})
+    login_token(client, registered)  # still not locked (4 < 5 since the reset)
+
+
+def test_logout_revokes_the_token(client, registered, events):
+    token = login_token(client, registered)
+    r = client.post("/api/auth/logout", headers=bearer(token))
+    assert r.status_code == 204
+    assert client.get("/api/auth/me", headers=bearer(token)).status_code == 401
+    evs = events()
+    assert only(evs, "auth.logout")["user"] == registered
+    assert [e["reason"] for e in evs if e["event_type"] == "auth.token"] == ["revoked_token"]
+
+
+def test_token_with_alg_none_is_rejected(client, events):
+    import base64
+    import json
+
+    def b64(obj):
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b"=").decode()
+
+    forged = f'{b64({"alg": "none", "typ": "JWT"})}.{b64({"sub": "1", "role": "admin"})}.'
+    assert client.get("/api/auth/me", headers=bearer(forged)).status_code == 401
+    assert only(events(), "auth.token")["outcome"] == "failure"

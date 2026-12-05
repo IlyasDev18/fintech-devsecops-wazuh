@@ -1,0 +1,349 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.77.0"
+  },
+  "ReportID": "01a246e2-3bcb-7dd3-aa08-4dadddd1214f",
+  "CreatedAt": "2026-12-05T15:46:01.291908013Z",
+  "ArtifactName": "/src/app",
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "requirements.txt",
+      "Class": "lang-pkgs",
+      "Type": "pip",
+      "Packages": [
+        {
+          "Name": "annotated-doc",
+          "Identifier": {
+            "PURL": "pkg:pypi/annotated-doc@0.0.7",
+            "UID": "4aaed4169b6f03f6"
+          },
+          "Version": "0.0.7",
+          "Locations": [
+            {
+              "StartLine": 7,
+              "EndLine": 7
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "annotated-types",
+          "Identifier": {
+            "PURL": "pkg:pypi/annotated-types@0.8.0",
+            "UID": "78ff9bd2cb9eb75"
+          },
+          "Version": "0.8.0",
+          "Locations": [
+            {
+              "StartLine": 13,
+              "EndLine": 13
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "anyio",
+          "Identifier": {
+            "PURL": "pkg:pypi/anyio@4.16.0",
+            "UID": "f37659cceb23a0d0"
+          },
+          "Version": "4.16.0",
+          "Locations": [
+            {
+              "StartLine": 19,
+              "EndLine": 19
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "argon2-cffi",
+          "Identifier": {
+            "PURL": "pkg:pypi/argon2-cffi@25.1.0",
+            "UID": "e69ec8f520633677"
+          },
+          "Version": "25.1.0",
+          "Locations": [
+            {
+              "StartLine": 26,
+              "EndLine": 26
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "argon2-cffi-bindings",
+          "Identifier": {
+            "PURL": "pkg:pypi/argon2-cffi-bindings@26.2.0",
+            "UID": "93e9585070acfa4f"
+          },
+          "Version": "26.2.0",
+          "Locations": [
+            {
+              "StartLine": 30,
+              "EndLine": 30
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "cffi",
+          "Identifier": {
+            "PURL": "pkg:pypi/cffi@2.1.1",
+            "UID": "43f00d8e7d92d8c5"
+          },
+          "Version": "2.1.1",
+          "Locations": [
+            {
+              "StartLine": 75,
+              "EndLine": 75
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "click",
+          "Identifier": {
+            "PURL": "pkg:pypi/click@8.5.1",
+            "UID": "4cf502d2c4b6a2c9"
+          },
+          "Version": "8.5.1",
+          "Locations": [
+            {
+              "StartLine": 179,
+              "EndLine": 179
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "fastapi",
+          "Identifier": {
+            "PURL": "pkg:pypi/fastapi@0.165.1",
+            "UID": "293fa2d7542a8154"
+          },
+          "Version": "0.165.1",
+          "Locations": [
+            {
+              "StartLine": 185,
+              "EndLine": 185
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "h11",
+          "Identifier": {
+            "PURL": "pkg:pypi/h11@0.16.0",
+            "UID": "eab9bb2bf1cb414b"
+          },
+          "Version": "0.16.0",
+          "Locations": [
+            {
+              "StartLine": 189,
+              "EndLine": 189
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "idna",
+          "Identifier": {
+            "PURL": "pkg:pypi/idna@3.20",
+            "UID": "b6b02d3cc9ef2f6e"
+          },
+          "Version": "3.20",
+          "Locations": [
+            {
+              "StartLine": 195,
+              "EndLine": 195
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "opentelemetry-api",
+          "Identifier": {
+            "PURL": "pkg:pypi/opentelemetry-api@1.45.3",
+            "UID": "143261af25ff573b"
+          },
+          "Version": "1.45.3",
+          "Locations": [
+            {
+              "StartLine": 201,
+              "EndLine": 201
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "psycopg",
+          "Identifier": {
+            "PURL": "pkg:pypi/psycopg@3.3.9",
+            "UID": "64ca0aa701c8a81e"
+          },
+          "Version": "3.3.9",
+          "Locations": [
+            {
+              "StartLine": 207,
+              "EndLine": 207
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "psycopg-binary",
+          "Identifier": {
+            "PURL": "pkg:pypi/psycopg-binary@3.3.9",
+            "UID": "213872d0082a6d4d"
+          },
+          "Version": "3.3.9",
+          "Locations": [
+            {
+              "StartLine": 211,
+              "EndLine": 211
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "pycparser",
+          "Identifier": {
+            "PURL": "pkg:pypi/pycparser@3.12",
+            "UID": "6c2154342178f7d5"
+          },
+          "Version": "3.12",
+          "Locations": [
+            {
+              "StartLine": 281,
+              "EndLine": 281
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "pydantic",
+          "Identifier": {
+            "PURL": "pkg:pypi/pydantic@2.14.4",
+            "UID": "fe82eeef8e6677"
+          },
+          "Version": "2.14.4",
+          "Locations": [
+            {
+              "StartLine": 287,
+              "EndLine": 287
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "pydantic-core",
+          "Identifier": {
+            "PURL": "pkg:pypi/pydantic-core@2.50.5",
+            "UID": "38f0948ecb5dad64"
+          },
+          "Version": "2.50.5",
+          "Locations": [
+            {
+              "StartLine": 293,
+              "EndLine": 293
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "pyjwt",
+          "Identifier": {
+            "PURL": "pkg:pypi/pyjwt@2.15.1",
+            "UID": "a4e59054408d3d2d"
+          },
+          "Version": "2.15.1",
+          "Locations": [
+            {
+              "StartLine": 437,
+              "EndLine": 437
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "sqlalchemy",
+          "Identifier": {
+            "PURL": "pkg:pypi/sqlalchemy@2.1.9",
+            "UID": "d56b6e0654d20363"
+          },
+          "Version": "2.1.9",
+          "Locations": [
+            {
+              "StartLine": 441,
+              "EndLine": 441
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "starlette",
+          "Identifier": {
+            "PURL": "pkg:pypi/starlette@1.10.0",
+            "UID": "74db1f268b602013"
+          },
+          "Version": "1.10.0",
+          "Locations": [
+            {
+              "StartLine": 515,
+              "EndLine": 515
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "typing-extensions",
+          "Identifier": {
+            "PURL": "pkg:pypi/typing-extensions@4.16.0",
+            "UID": "27211db5282e39b2"
+          },
+          "Version": "4.16.0",
+          "Locations": [
+            {
+              "StartLine": 521,
+              "EndLine": 521
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "typing-inspection",
+          "Identifier": {
+            "PURL": "pkg:pypi/typing-inspection@0.4.5",
+            "UID": "8f36711ec7e02513"
+          },
+          "Version": "0.4.5",
+          "Locations": [
+            {
+              "StartLine": 533,
+              "EndLine": 533
+            }
+          ],
+          "AnalyzedBy": "pip"
+        },
+        {
+          "Name": "uvicorn",
+          "Identifier": {
+            "PURL": "pkg:pypi/uvicorn@0.55.0",
+            "UID": "80e491b72878fdf4"
+          },
+          "Version": "0.55.0",
+          "Locations": [
+            {
+              "StartLine": 540,
+              "EndLine": 540
+            }
+          ],
+          "AnalyzedBy": "pip"
+        }
+      ]
+    }
+  ]
+}

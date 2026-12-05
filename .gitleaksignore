@@ -1,0 +1,6 @@
+# Reviewed gitleaks false positives (one fingerprint per line: commit:file:rule:line).
+# Each entry was checked by hand; a new secret anywhere else still fails the gate.
+
+# PROJECT_PHASES_AND_LOG_CONTRACT.txt line 264: a row of the Wazuh rule-map table
+# (event type and outcome filters), not a credential. Reviewed 2026-12-05.
+6ab61e3f15d29e0f9fced0f6bd503d8002715914:PROJECT_PHASES_AND_LOG_CONTRACT.txt:generic-api-key:264

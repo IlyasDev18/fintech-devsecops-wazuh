@@ -1,0 +1,4 @@
+# Test-only dependencies, on top of the runtime set. Regenerate with ../scripts/lock_deps.sh
+-r requirements.in
+pytest==9.2.0
+httpx==0.29.0

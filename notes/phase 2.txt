@@ -1,0 +1,182 @@
+================================================================================
+ FinGuard - PHASE 2 NOTES: Secure build and DevSecOps
+================================================================================
+ Date      : 2026-12-05
+ Status    : DONE locally - every gate green, stack deployed and smoke-tested.
+             Two items need you (section 9): Docker Bench run, first GitHub run.
+ Phase goal: finish the app securely and automate the checks around it.
+ Done when : a branch with a hardcoded secret fails the pipeline   -> PROVEN (exit 1)
+             the clean branch deploys                               -> PROVEN locally
+             every endpoint writes logs that follow the contract    -> PROVEN (checker)
+
+
+################################################################################
+ 1. WHAT WAS DONE (CHECKLIST)
+################################################################################
+
+ App
+ [x] Accounts: one EUR account per customer, opened at register (1,000.00 demo)
+ [x] Account read + transaction history, ownership-checked, uniform 404
+ [x] Transfers: amount rules, per-transfer + daily limits, no overdraft,
+     Idempotency-Key (replay -> 409), row locks FOR UPDATE, DB CHECKs
+ [x] Admin: list users / transfers, role from DB, admin created by CLI only
+ [x] Logout with token revocation (jti denylist), new reason revoked_token
+ [x] Account lockout (15 failures / 15 min -> locked 15 min, same 401)
+ [x] 56 tests (was 21), stable over 6 consecutive runs
+
+ DevSecOps
+ [x] GitHub Actions workflow: 7 failing gates in parallel -> deploy job
+ [x] scripts/security_gate.sh = same gates locally (pinned tool images)
+ [x] Gitleaks, Semgrep, Bandit, Trivy (lock file + image), Hadolint, Checkov
+ [x] Lock file with sha256 hashes (pip-tools), --require-hashes everywhere
+ [x] Secret-branch demo: clean exit 0 / secret exit 1
+ [x] Sample reports in docs/reports/phase2/
+
+ Hardening
+ [x] Nginx TLS 1.2/1.3 (private lab CA), HSTS + security headers, 8080 -> 301
+ [x] Rate limits (login/register 10/min, API 20/s, 20 conns per IP) -> 429
+ [x] Host header allowlist (unknown -> 421), slowloris timeouts
+ [x] read-only root FS on app, nginx, db, attackers; pids/mem/CPU limits
+ [x] Healthchecks (app, nginx, db, agent); numeric non-root users
+ [x] pip removed from the app image; Debian security updates at build
+ [x] Docker Bench wrapper (scripts/docker_bench.sh) - RUN IT (section 9)
+
+ Docs
+ [x] Threat model v0.2: control column complete, T14 (transport) added
+ [x] Log contract: Phase 2 events, extra fields, status codes, nginx tls/rl
+ [x] docs/hardening.md, docs/ci-pipeline.md (new)
+ [x] Decision log D-011 .. D-020, learning log +11 rows
+
+
+################################################################################
+ 2. API (all behind https://172.28.10.10:8443 / https://localhost:8443)
+################################################################################
+
+ POST /api/auth/register         -> also opens the account
+ POST /api/auth/login            -> JWT 15 min (jti), lockout
+ POST /api/auth/logout           -> revokes the token (204)
+ GET  /api/auth/me
+ GET  /api/accounts              -> own accounts
+ GET  /api/accounts/{id}         -> 404 if not yours / missing
+ GET  /api/accounts/{id}/transactions
+ POST /api/transfers             -> header Idempotency-Key (8-64 chars)
+                                    {"from_account_id":1,"to_account_id":2,"amount":"12.50"}
+ GET  /api/admin/users | /api/admin/transfers   -> role admin (DB)
+
+ Create an admin:  docker compose exec app python -m finguard.manage create-admin <name>
+
+
+################################################################################
+ 3. TRANSFER RULES (each rejection = its own reason in the log)
+################################################################################
+
+ negative_amount 422 | zero_amount 422 | same_account 422
+ over_limit 422 (limit=per_transfer > 5,000 | limit=daily > 10,000)
+ duplicate_request 409 (same Idempotency-Key)
+ not_owner 404 side=from severity=high | not_found 404 side=from/to
+ insufficient_funds 422
+ Malformed amount (3 decimals, NaN, Infinity, 1e400) -> input.validation 422
+ Extra field (e.g. "fee") -> input.validation 422 (extra="forbid")
+
+ Race proof (PostgreSQL): 10 x 200 in parallel from 1,000 -> 5 x 201, 5 x 422,
+ balance 0.00   (simulations/race_transfer.py)
+
+
+################################################################################
+ 4. CI PIPELINE (.github/workflows/devsecops.yml)
+################################################################################
+
+ gate (matrix, fail-fast off)          deploy (needs all gates)
+   secrets    gitleaks v8.30.1           init_host.sh (secrets + TLS)
+   sast       semgrep 1.188.0 + bandit   compose up --wait db app nginx attacker1
+   deps       trivy 0.77.0 fs            smoke_test.py from attacker1
+   image      build + trivy image        check_log_contract.py
+   dockerfile hadolint v2.15.1           main only: push image to GHCR
+   iac        checkov 3.4.14
+   tests      pytest (hashed lock)
+
+ Local:  scripts/security_gate.sh all     (reports in ./reports, git-ignored)
+
+ Exceptions (all justified in docs/ci-pipeline.md):
+   .gitleaksignore 1 fingerprint (rule-map table row)
+   nosemgrep on the nginx Host allowlist map; agent root (semgrep + checkov)
+   checkov skip healthcheck on the idle attacker image
+   hadolint DL3008 (apt pins)
+
+
+################################################################################
+ 5. WHAT THE GATES FOUND AND WHAT WAS FIXED
+################################################################################
+
+ semgrep    $host in nginx redirect + upstream -> Host allowlist, 421
+ trivy      7 HIGH in image: urllib3/msgpack/setuptools (pip's vendored libs)
+            + OpenSSL x2 + zstd -> pip uninstalled, --pull, apt-get upgrade -> 0
+ hadolint   DL4006 pipefail (agent), DL3066 numeric USER -> fixed
+ checkov    agent image had no HEALTHCHECK -> pgrep wazuh-agentd
+ gitleaks   1 false positive in PROJECT_PHASES_AND_LOG_CONTRACT.txt -> pinned
+
+
+################################################################################
+ 6. LOG CONTRACT CHANGES (still finguard.v1, additive only)
+################################################################################
+
+ New reason     : revoked_token (auth.token)
+ New extra keys : lockout_started, target_account_id, result_count,
+                  amount, currency, from_account_id, to_account_id,
+                  idempotency_key, transfer_id, limit, side, admin_action
+ Nginx feed     : + "tls" (TLSv1.3/TLSv1.2), + "rl" (PASSED/REJECTED)
+ Not emitted    : rate_limited (Nginx does it: 429 + rl=REJECTED),
+                  suspicious_pattern (Phase 3 if needed)
+
+ Smoke test log check: 22 lines, 15 distinct event/outcome/reason combos, all valid.
+
+
+################################################################################
+ 7. PROBLEMS HIT AND LESSONS (full table in docs/learning-log.md)
+################################################################################
+
+ - Flaky 401: WSL2 wall clock jumped BACK 2.3 s -> fresh JWT "not yet valid".
+   Fix: integer iat/exp + 10 s leeway. Found by repeating the test run 6x.
+ - cpus: 1.0 made Argon2 (4 lanes) take 1.3 s per login. Fix: 4 CPUs.
+ - Rate limit vs demo: a burst of 20 keeps the 12-try brute force visible to
+   the SIEM; sustained guessing is held to 10/min/IP.
+ - Lockout threshold 15 > SIEM threshold 10, so 100111/100113 still fire.
+ - Gitleaks scans history: a commit that only quoted the false positive text
+   (in .gitleaksignore) was flagged too.
+ - A "reports/" ignore rule also hid docs/reports/ -> anchored to "/reports/".
+ - The assistant's safety mode refused to start the privileged Docker Bench
+   container -> scripts/docker_bench.sh for you to run.
+
+
+################################################################################
+ 8. LIMITATIONS / ACCEPTED RISKS (new or changed)
+################################################################################
+
+ - Lockout can be abused to lock a known username (short lock, rate limit)
+ - Distributed brute force (many IPs) is only detected, not blocked
+ - Nginx -> app is plain HTTP inside the internal app-net
+ - Lab CA key on the host (0600); whoever has it can mint trusted certs
+ - Row locks not covered by unit tests (SQLite) - verified live on Postgres
+ - Wazuh agent starts as root; its root FS is writable
+ - Workflow validated locally only until the repo has a GitHub remote
+ - Still open from Phase 1: Wazuh default passwords, no Alembic migrations
+   (new tables were added with create_all; no column changes were needed)
+
+
+################################################################################
+ 9. OPEN ITEMS (need you)
+################################################################################
+
+ [ ] Run Docker Bench:  scripts/docker_bench.sh
+     then fill the "Result" table in docs/hardening.md section 6
+ [ ] Review + commit Phase 2 (nothing has been committed yet)
+ [ ] Create the GitHub repo, push, check the first run is green on main
+ [ ] Push a branch with a fake key -> screenshot the red "gate (secrets)" run
+ [ ] Optional: branch protection on main requiring gate (*) + deploy
+ [ ] Change Wazuh default passwords (carried over from Phase 1)
+ [ ] Import deploy/secrets/tls/ca.crt in your browser if you use the API there
+
+ Phase 3 starts from: the reasons and extra fields in section 6 are what the
+ IDOR (100121), transfer abuse (100131), privilege escalation (100141) and
+ token (100150 correlation) rules will group on. Nginx 429 bursts (rl=REJECTED)
+ feed the rate-limit rule.

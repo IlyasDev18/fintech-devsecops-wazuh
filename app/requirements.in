@@ -1,0 +1,31 @@
+# Input for the lock file. Edit THIS file, then regenerate the locks:
+#   ../scripts/lock_deps.sh
+# requirements.txt / requirements-dev.txt are generated (pinned + sha256 hashes)
+# and installed with --require-hashes, so a tampered or swapped package fails.
+
+fastapi==0.165.1
+uvicorn==0.55.0
+SQLAlchemy==2.1.9
+psycopg[binary]==3.3.9
+argon2-cffi==25.1.0
+PyJWT==2.15.1
+
+# Transitive dependencies held at the versions verified by the test suite.
+# Without these, a rebuild picked opentelemetry-api 1.46.0, which breaks
+# fastapi 0.165.1 (every request -> 500). See docs/learning-log.md.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+argon2-cffi-bindings==26.2.0
+cffi==2.1.1
+click==8.5.1
+h11==0.16.0
+idna==3.20
+opentelemetry-api==1.45.3
+psycopg-binary==3.3.9
+pycparser==3.12
+pydantic==2.14.4
+pydantic_core==2.50.5
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0

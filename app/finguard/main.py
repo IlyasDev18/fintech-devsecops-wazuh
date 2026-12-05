@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import auth
+from . import accounts, admin, auth, transfers
 from .config import get_settings
 from .db import init_db
 from .security_log import EventType, Outcome, Reason, configure_logging, log_event
@@ -32,7 +32,8 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
-app.include_router(auth.router)
+for _router in (auth.router, accounts.router, transfers.router, admin.router):
+    app.include_router(_router)
 
 
 @app.middleware("http")

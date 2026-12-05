@@ -1,0 +1,8 @@
+# hadolint config for scripts/security_gate.sh (gate "dockerfile").
+# The gate fails on warnings. Each ignored rule has a reason:
+ignored:
+  # DL3008 "pin apt package versions": Debian replaces old package versions in
+  # its archive, so exact pins break rebuilds within weeks. We instead install
+  # the latest security updates at build time and let Trivy gate the result
+  # (gate "image"). Python packages ARE pinned, with hashes.
+  - DL3008

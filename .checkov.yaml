@@ -1,0 +1,9 @@
+# Checkov config for scripts/security_gate.sh (gate "iac").
+directory: [.]
+framework: [dockerfile, github_actions, secrets]
+skip-path:
+  - deploy/secrets      # git-ignored runtime secrets (never committed; gitleaks guards git)
+  - reports             # scanner output
+  - monitoring/wazuh-docker
+compact: true
+quiet: true

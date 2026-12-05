@@ -32,9 +32,9 @@ class EventType(StrEnum):
     AUTH_LOGOUT = "auth.logout"
     AUTH_REGISTER = "auth.register"
     AUTH_TOKEN = "auth.token"
-    ACCOUNT_ACCESS = "account.access"  # Phase 2
-    TRANSFER_CREATE = "transfer.create"  # Phase 2
-    ADMIN_ACCESS = "admin.access"  # Phase 2
+    ACCOUNT_ACCESS = "account.access"
+    TRANSFER_CREATE = "transfer.create"
+    ADMIN_ACCESS = "admin.access"
     INPUT_VALIDATION = "input.validation"
     APP_LIFECYCLE = "app.lifecycle"
 
@@ -58,7 +58,8 @@ class Reason(StrEnum):
     INVALID_TOKEN = "invalid_token"
     EXPIRED_TOKEN = "expired_token"
     MALFORMED_TOKEN = "malformed_token"
-    # account.access / transfer.create / admin.access (Phase 2)
+    REVOKED_TOKEN = "revoked_token"  # used after logout: possible stolen-token replay
+    # account.access / transfer.create / admin.access
     NOT_OWNER = "not_owner"
     NOT_FOUND = "not_found"
     NEGATIVE_AMOUNT = "negative_amount"

@@ -8,7 +8,7 @@ from collections import Counter
 
 import requests
 
-TARGET = os.getenv("TARGET", "http://172.28.10.10:8080").rstrip("/")
+TARGET = os.getenv("TARGET", "https://172.28.10.10:8443").rstrip("/")
 USER_AGENT = "finguard-sim/1.0"
 
 session = requests.Session()
