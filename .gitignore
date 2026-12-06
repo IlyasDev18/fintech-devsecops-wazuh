@@ -21,6 +21,7 @@ docs/learning-log.md
 .idea/
 Thumbs.db
 .DS_Store
+FinGuard_Project_Brief.pdf
 
 # Security gate reports (scripts/security_gate.sh); curated samples live in docs/reports/
 /reports/
