@@ -15,7 +15,7 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
-
+docs/learning-log.md
 # Editors / OS
 .vscode/
 .idea/

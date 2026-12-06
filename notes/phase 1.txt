@@ -39,7 +39,7 @@
  2. ENVIRONMENT
 ################################################################################
 
- Host        : Windows 10 Pro, 24 GB RAM, 8 CPUs
+ 
  Docker      : Docker Engine 29.1.3 installed INSIDE WSL2 Ubuntu 24.04
                (NOT Docker Desktop -> "docker" does not exist in PowerShell)
  Compose     : v2.40.3 (installed: sudo apt install docker-compose-v2;
@@ -52,8 +52,7 @@
  Python      : tests run in a python:3.13-slim container (no host install needed)
 
  Where things live:
-   Repo (code)          : ~/siem-devsecops   (= /home/ilyas/siem-devsecops, ext4 in WSL)
-                          from Windows: \\wsl.localhost\Ubuntu\home\ilyas\siem-devsecops
+
    Official Wazuh files : ~/finguard-siem/wazuh-docker   (WSL filesystem, NOT in repo)
    Docker / git commands: always from WSL (Ubuntu terminal)
    OLD copy (pre-migration, frozen, do not edit or run):
@@ -435,9 +434,8 @@
 
  [ ] COMMIT from WSL: 37 files are staged on top of the "first push" commit
      (git add -A && git commit -m "Phase 1: ...")
-     Check identity first: git config user.name   (currently "ils")
- [ ] Once the WSL copy is committed (and pushed), delete or archive the old
-     C:\Users\pc\Documents\creative_work\siem-devsecops copy to avoid confusion
+
+ [ ]
  [ ] Change Wazuh default passwords
  [ ] Optional: push to GitHub/GitLab (needed for the CI pipeline in Phase 2;
      gitlab-runner is already installed in WSL if GitLab CI is chosen)
