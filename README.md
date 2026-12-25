@@ -22,7 +22,7 @@ docs/           Threat model, log contract, hardening, CI pipeline, decision log
 
 | Component | Network / IP | Role |
 |-----------|--------------|------|
-| attacker1 / attacker2 | attacker-net 172.28.10.11 / .12 | Run simulations from distinct IPs |
+| attacker1 / attacker2 / attacker3 | attacker-net 172.28.10.11 / .12 / .13 | Run simulations from distinct IPs |
 | Nginx (unprivileged) | attacker-net .10 + app-net .10 | Single entry point: TLS on 8443 (8080 redirects), rate limits, Host allowlist, JSON access log, sets X-Forwarded-For / X-Request-ID |
 | FinGuard API | app-net 172.28.20.20 | Auth, accounts, transfers, history, admin; logs every rejection as JSON (log contract) |
 | PostgreSQL | app-net 172.28.20.30 | Not reachable from attacker-net (app-net is internal) |
@@ -103,6 +103,9 @@ Create an admin (there is no API for it):
 | Docker Bench (CIS) | `scripts/docker_bench.sh` (privileged read-only audit, see docs/hardening.md) |
 | Follow app security events | `tail -f deploy/logs/app/app.json` |
 | Agent status | `docker compose -f deploy/docker-compose.yml logs -f wazuh-agent` |
+| **Rule tests** (offline, ~10 s) | `python3 monitoring/tests/test_rules.py` |
+| **All attacks + alert check** (live, ~3.5 min) | `python3 monitoring/tests/run_simulations.py` (`--quick` skips the slow brute force) |
+| Container monitor (start it after each reboot) | `scripts/docker_watch.py start` / `status` / `stop` |
 | Test rules against sample lines | `monitoring/logtest.sh` |
 | Apply rule changes | `monitoring/reload-rules.sh` |
 | Stop everything | `docker compose -f deploy/docker-compose.yml down && monitoring/down.sh` |
@@ -121,8 +124,8 @@ Create an admin (there is no API for it):
 | Phase | Content | Status |
 |-------|---------|--------|
 | 1. Foundation & skeleton | Threat model draft, log contract, register/login, networks, Nginx, Wazuh ingestion, first rules | ✅ |
-| 2. Secure build & DevSecOps | Accounts, transfers, admin; CI gate (SAST, secrets, Trivy, Hadolint, Checkov); TLS, rate limiting, hardening | ✅ (Docker Bench run + first GitHub run pending) |
-| 3. Detection engineering | 8-10 rules, attacker scripts per threat, MITRE mapping, FIM/Docker events | |
+| 2. Secure build & DevSecOps | Accounts, transfers, admin; CI gate (SAST, secrets, Trivy, Hadolint, Checkov); TLS, rate limiting, hardening | ✅ (Docker Bench run pending) |
+| 3. Detection engineering | 8-10 rules, attacker scripts per threat, MITRE mapping, FIM/Docker events | ✅ (`docs/detection.md`) |
 | 4. Evaluation & delivery | Coverage matrix, gap tuning, report, demo | |
 
 See `PROJECT_PHASES_AND_LOG_CONTRACT.txt` and `docs/`.

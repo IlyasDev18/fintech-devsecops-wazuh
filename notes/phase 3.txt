@@ -1,0 +1,34 @@
+================================================================================
+ FinGuard - PHASE 3 NOTES: Detection engineering and attack simulation
+================================================================================
+ Date      : 2026-12-25
+ Status    : DONE locally. Nothing committed yet.
+ Done when : each script runs from an attacker container, fails against the app,
+             and produces its expected alert, or is recorded as missed
+             -> PROVEN: 18/18 live scenarios (17 as designed, 1 recorded as missed)
+
+ 1. WHAT WAS DONE
+ [x] Rules: 11 correlations + single events, app / Nginx / host feeds, MITRE IDs
+ [x] 3 attacker containers (.11 .12 .13), 10 new attack scripts (12 with Phase 1-2)
+ [x] File integrity on app/ and deploy/nginx/, log truncation alert
+ [x] Container monitor: exec, unexpected process, foreign container, stop/start
+ [x] 55 offline rule tests, 18 live scenarios
+ [x] Slow brute force recorded as the demo's detection gap
+
+ 2. RUN IT
+   deploy:      cd deploy && docker compose up -d --build
+   SIEM:        monitoring/up.sh
+   containers:  scripts/docker_watch.py start        (again after each reboot)
+   rule tests:  python3 monitoring/tests/test_rules.py
+   everything:  python3 monitoring/tests/run_simulations.py
+   dashboard:   https://localhost  -> Threat Hunting -> rule.groups: finguard
+
+ 3. FOR PHASE 4
+   - Rule 100114 for the slow brute force: 20 failures/hour (the plan) would miss
+     our 12-try run, so pick a lower threshold
+   - Coverage matrix: start from docs/detection.md and
+     docs/reports/phase3/detection-results.md
+   - Limits to tune or accept: docs/detection.md section 4
+
+ 4. STILL OPEN FROM BEFORE
+   - Docker Bench run, red secret-branch run on GitHub, Wazuh default passwords

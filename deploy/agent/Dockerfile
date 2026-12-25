@@ -19,6 +19,10 @@ RUN apt-get update \
  && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
 
+# Look for new, rotated or truncated logs every 5 s. The default (64 s) lets an
+# intruder cut a log and refill it unseen (rule 100320).
+RUN echo "logcollector.vcheck_files=5" >> /var/ossec/etc/local_internal_options.conf
+
 COPY ossec.conf.template /opt/finguard/ossec.conf.template
 COPY entrypoint.sh /opt/finguard/entrypoint.sh
 RUN chmod 0755 /opt/finguard/entrypoint.sh

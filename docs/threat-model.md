@@ -1,7 +1,7 @@
-# FinGuard Threat Model (v0.2, Phase 2)
+# FinGuard Threat Model (v0.3, Phase 3)
 
 Status: the "control" column is complete for every threat (Phase 2). The
-"detection" column gets its correlation rules in Phase 3. Each control names
+"detection" column names the Wazuh rules (Phase 3, docs/detection.md). Each control names
 the file or test that proves it.
 
 ## 1. Scope
@@ -63,19 +63,19 @@ Trust boundaries (where checks must happen):
 
 | ID | Element | STRIDE | Threat | Control (prevent) | Detection (rule) | Phase |
 |----|---------|--------|--------|-------------------|------------------|-------|
-| T01 | Login | S | Credential brute force / stuffing | Argon2id hashes; generic error; **Nginx rate limit** 10/min per IP on login + register (burst 20) → 429; **account lockout** after 15 failures in 15 min for 15 min, same 401 answer as a bad password (`auth.py`, `test_lockout_*`) | 100110/100111/100112/100113; Nginx 429 bursts (P3) | 1 ✅ 2 ✅ |
-| T02 | Register / login | I | User enumeration (responses, timing) | Same error and status for unknown user, bad password and locked account; dummy hash for timing; 409 on register accepted risk | 100110 reason=unknown_user bursts (P3) | 1 ✅ (partial) |
-| T03 | Accounts | I/E | IDOR: reading other users' accounts by changing the ID | Ownership check on every object access (`get_owned_account`); **404 for both "not yours" and "missing"** (no ID enumeration); history uses the same check; ids bounded (1..2^31-1) (`test_accounts.py`) | not_owner / target_account_id logged → 100121 (P3) | 2 ✅ |
-| T04 | Transfers | T | Transfer tampering: negative amounts, over limit, replay, race conditions | Server-side checks with their own reasons: amount > 0, max 2 decimals, no NaN/Inf, per-transfer limit 5,000 and daily limit 10,000, no same-account, no overdraft; source must be owned (404 otherwise); **required `Idempotency-Key`** + unique DB constraint (replay → 409); **both rows locked `FOR UPDATE` in id order** (no double spend, no deadlock); DB CHECK constraints (balance ≥ 0, amount > 0); money as integer cents (`transfers.py`, `test_transfers.py`) | reason per rejection → 100131 (P3) | 2 ✅ |
-| T05 | Admin | E | Privilege escalation: non-admin calling admin endpoints | Role check on the server with the role **from the DB**, never the token claim (`test_role_claim_in_token_is_not_trusted`); `extra="forbid"` blocks `role` in register (mass assignment); no API creates admins (CLI only, logged `create_admin_cli`) | forbidden_role / unauthenticated logged → 100141 (P3) | 2 ✅ |
-| T06 | Tokens | S/T | JWT forgery, alg=none, expired, tampered or stolen tokens | Fixed algorithm list, signature + exp + iat + iss + **jti** required, 15 min TTL, secret from Docker secret; **logout revokes the jti** (denylist); 10 s clock-skew leeway (`test_token_with_alg_none_is_rejected`, `test_logout_revokes_the_token`) | 100150 (P1), revoked_token, correlation (P3) | 1 ✅ 2 ✅ |
-| T07 | All inputs | T/I | SQL injection, XSS, malformed input | ORM (parameterized), strict Pydantic schemas, `extra="forbid"`, JSON-only API; Semgrep + Bandit in CI; CSP `default-src 'none'` | 100160 (P1), Nginx SQLi/XSS rules (P3) | 1 ✅ 2 ✅ |
+| T01 | Login | S | Credential brute force / stuffing | Argon2id hashes; generic error; **Nginx rate limit** 10/min per IP on login + register (burst 20) → 429; **account lockout** after 15 failures in 15 min for 15 min, same 401 answer as a bad password (`auth.py`, `test_lockout_*`) | 100111 brute force, 100115 stuffing, 100116 distributed, 100113 success after an attack; 100231 on 429 bursts. **Gap:** slow brute force | 1 ✅ 2 ✅ |
+| T02 | Register / login | I | User enumeration (responses, timing) | Same error and status for unknown user, bad password and locked account; dummy hash for timing; 409 on register accepted risk | 100115 (many usernames from one IP) | 1 ✅ (partial) |
+| T03 | Accounts | I/E | IDOR: reading other users' accounts by changing the ID | Ownership check on every object access (`get_owned_account`); **404 for both "not yours" and "missing"** (no ID enumeration); history uses the same check; ids bounded (1..2^31-1) (`test_accounts.py`) | 100120 → 100121 | 2 ✅ |
+| T04 | Transfers | T | Transfer tampering: negative amounts, over limit, replay, race conditions | Server-side checks with their own reasons: amount > 0, max 2 decimals, no NaN/Inf, per-transfer limit 5,000 and daily limit 10,000, no same-account, no overdraft; source must be owned (404 otherwise); **required `Idempotency-Key`** + unique DB constraint (replay → 409); **both rows locked `FOR UPDATE` in id order** (no double spend, no deadlock); DB CHECK constraints (balance ≥ 0, amount > 0); money as integer cents (`transfers.py`, `test_transfers.py`) | 100130 → 100131; 100132 (stealing) | 2 ✅ |
+| T05 | Admin | E | Privilege escalation: non-admin calling admin endpoints | Role check on the server with the role **from the DB**, never the token claim (`test_role_claim_in_token_is_not_trusted`); `extra="forbid"` blocks `role` in register (mass assignment); no API creates admins (CLI only, logged `create_admin_cli`) | 100140 → 100141 | 2 ✅ |
+| T06 | Tokens | S/T | JWT forgery, alg=none, expired, tampered or stolen tokens | Fixed algorithm list, signature + exp + iat + iss + **jti** required, 15 min TTL, secret from Docker secret; **logout revokes the jti** (denylist); 10 s clock-skew leeway (`test_token_with_alg_none_is_rejected`, `test_logout_revokes_the_token`) | 100150 → 100151 | 1 ✅ 2 ✅ |
+| T07 | All inputs | T/I | SQL injection, XSS, malformed input | ORM (parameterized), strict Pydantic schemas, `extra="forbid"`, JSON-only API; Semgrep + Bandit in CI; CSP `default-src 'none'` | 100160; 100210-100214; 100221 endpoint scan | 1 ✅ 2 ✅ |
 | T08 | Repo / image | I | Secrets committed to git or baked into images | Docker secrets (files, never env values or image layers); `.gitignore`; **Gitleaks gate on the full git history** (a branch with a secret fails: `docs/reports/phase2/gate-run-secret-branch-FAIL.txt`); reviewed false positives pinned by fingerprint in `.gitleaksignore` | CI gate | 2 ✅ |
 | T09 | Dependencies | T/E | Vulnerable library or base image | Full tree pinned **with sha256 hashes** (`--require-hashes`); **Trivy gates** on the lock file and on the built image (HIGH/CRITICAL with a fix fail the build); base pulled fresh + Debian security updates at build; pip removed from the runtime image; Hadolint + Checkov on Dockerfiles and the workflow; actions pinned by commit SHA | CI gate | 2 ✅ |
-| T10 | Containers | E/T | Container compromise, file changes in the app, unexpected processes | Non-root numeric users, cap_drop ALL, no-new-privileges, **read-only root FS on app, Nginx, Postgres and attackers**, pids/memory/CPU limits, internal app-net, healthchecks | 100170 (P1), FIM + Docker events (P3) | 1 ✅ 2 ✅ |
-| T11 | Logs | R/T | Log tampering or log injection to hide an attack | JSON serializer (no forged lines), truncation, read-only mount for the agent, log folder writable only by its producer; contract checked in CI (`check_log_contract.py`); FIM (P3) | FIM (P3) | 1 ✅ (partial) |
-| T12 | Proxy / API | D | Request flooding, slow requests, large bodies | Body limit 64k; **rate limits** (login/register 10/min, API 20/s per IP, bursts 20/40) and **20 connections per IP** → 429; header/body/send timeouts 10 s (slowloris), upstream timeouts; container memory/CPU/pids limits; DB pool | Nginx 429 bursts, `rl: REJECTED` (P3) | 2 ✅ |
-| T13 | Proxy | S | Spoofing source IP through X-Forwarded-For; Host header injection | Nginx overwrites XFF; app trusts it only from 172.28.20.10; **Host header allowlist** (unknown Host → 421, never echoed in redirects or sent upstream) | - (verified by test) | 1 ✅ 2 ✅ |
+| T10 | Containers | E/T | Container compromise, file changes in the app, unexpected processes | Non-root numeric users, cap_drop ALL, no-new-privileges, **read-only root FS on app, Nginx, Postgres and attackers**, pids/memory/CPU limits, internal app-net, healthchecks | 100170; 100301-100305 containers; 100310 file integrity | 1 ✅ 2 ✅ |
+| T11 | Logs | R/T | Log tampering or log injection to hide an attack | JSON serializer (no forged lines), truncation, read-only mount for the agent, log folder writable only by its producer; contract checked in CI (`check_log_contract.py`) | 100320 (log truncated) | 1 ✅ (partial) |
+| T12 | Proxy / API | D | Request flooding, slow requests, large bodies | Body limit 64k; **rate limits** (login/register 10/min, API 20/s per IP, bursts 20/40) and **20 connections per IP** → 429; header/body/send timeouts 10 s (slowloris), upstream timeouts; container memory/CPU/pids limits; DB pool | 100230 → 100231 | 2 ✅ |
+| T13 | Proxy | S | Spoofing source IP through X-Forwarded-For; Host header injection | Nginx overwrites XFF; app trusts it only from 172.28.20.10; **Host header allowlist** (unknown Host → 421, never echoed in redirects or sent upstream) | 100240 (unknown Host); XFF verified by test | 1 ✅ 2 ✅ |
 | T14 | Transport | I/T | Eavesdropping or tampering on the client ↔ proxy link | **TLS 1.2/1.3 only** (Mozilla intermediate ciphers, no session tickets), HSTS, HTTP → HTTPS redirect; private lab CA so clients verify the certificate (no `verify=False`) | - | 2 ✅ |
 
 ## 4. Ranked top threats (likelihood × impact, 1-5)
@@ -104,8 +104,8 @@ Trust boundaries (where checks must happen):
   production system would add per-IP + per-account risk scoring or CAPTCHA.
 - **Brute-force burst allowance:** the login burst (20) lets a short burst
   through so the Phase 1 demo stays visible to the SIEM; sustained guessing is
-  held to 10/min/IP. Distributed attacks (many IPs) are only detected (Phase 3
-  credential-stuffing rule), not blocked.
+  held to 10/min/IP. Distributed attacks (many IPs) are only detected (rule
+  100116), not blocked.
 - **Plain HTTP inside app-net:** Nginx → API traffic is unencrypted on the
   internal, non-routable network. Accepted for the lab.
 - **Lab CA private key on the host** (`deploy/secrets/tls/ca.key`, 0600 in a

@@ -5,7 +5,7 @@ Control:  both account rows locked SELECT ... FOR UPDATE (app/finguard/transfers
 Expected: with a 1000.00 balance and 10 parallel transfers of 200.00,
           exactly 5 succeed (201), 5 fail insufficient_funds (422),
           final balance 0.00 - never negative.
-          Wazuh: transfer.create failures (rule 100130/100131 in Phase 3)
+          Wazuh: 100130 refused transfer (x5), then 100131 transfer abuse (level 10)
 
   docker compose exec attacker2 python /sims/race_transfer.py
 """
@@ -33,7 +33,7 @@ def new_user() -> tuple[dict[str, str], int]:
 
 
 def main(parallel: int = 10, amount: str = "200.00") -> int:
-    banner("Double-spend race", ["transfer.create failure insufficient_funds x5 (no alert yet: Phase 3)"])
+    banner("Double-spend race", ["100130 transfer refused (x5)", "100131 transfer abuse (T1565)"])
     (h_from, src), (h_to, dst) = new_user(), new_user()
 
     def attempt(_: int) -> int:

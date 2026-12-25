@@ -34,3 +34,10 @@ Problems hit and how they were solved. This becomes the best part of the report.
 | 2026-12-05 | Docker Bench run refused by the assistant's safety mode | It needs a privileged audit container (host PID, Docker socket, /etc) | Wrapped in `scripts/docker_bench.sh` for the machine owner to run deliberately |
 | 2026-12-05 | ✅ Secret gate demo | Fresh clone, branch with a fake AWS secret | clean branch exit 0, secret branch exit 1 (`docs/reports/phase2/`) |
 | 2026-12-05 | ✅ Double-spend race on PostgreSQL | 10 parallel transfers of 200 from 1,000 | 5 × 201, 5 × 422, balance 0.00 |
+| 2026-12-25 | Plain `<script>` was not detected, the %-encoded one was | Wazuh's XML parser does not decode `&lt;` inside a `type="pcre2"` pattern | Write `\x3c`. **Lesson: test each signature in plain and encoded form** |
+| 2026-12-25 | First container alerts never arrived | Logcollector looks for new files every 64 s, and the log did not exist when the agent started | Create the file up front (`init_host.sh`); `logcollector.vcheck_files=5` |
+| 2026-12-25 | Truncated log not detected | Same 64 s interval: the file had grown back before the check | `vcheck_files=5`. Side effect: the agent re-reads the file, so old alerts repeat |
+| 2026-12-25 | "Normal use" raised alerts on a second test run | The previous run used the same IP less than 5 min earlier, so counters were still warm | The baseline gets a fresh IP per run |
+| 2026-12-25 | Slow brute force script crashed with "broken pipe" | Its 15 s pause equals Nginx's `keepalive_timeout` | New connection per try |
+| 2026-12-25 | Rule tests took 105 s | One logtest session per case, and the manager loads the rules serially (~2 s each) | Share 4 sessions, with unique IPs and users per case: 7 s |
+| 2026-12-25 | Trivy gate failed with no finding | Vulnerability database download timed out on a slow line | Download once with `--download-db-only --timeout 45m`, then run the gates |

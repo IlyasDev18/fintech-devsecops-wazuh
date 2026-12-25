@@ -16,8 +16,9 @@ Changing a field name or enum value breaks the rules silently. Bump
 |------|----------|-------------|--------|
 | App security events | FinGuard API | `deploy/logs/app/app.json` | JSON Lines, `schema: finguard.v1` |
 | Web access | Nginx | `deploy/logs/nginx/access.json` | JSON Lines, `schema: finguard.nginx.v1` |
+| Container activity | `scripts/docker_watch.py` | `deploy/logs/docker/events.json` | JSON Lines, `schema: finguard.docker.v1` |
 
-The Wazuh agent reads both files (read-only mount) with `log_format json`.
+The Wazuh agent reads the files (read-only mount) with `log_format json`.
 No custom decoder is needed: Wazuh's JSON decoder exposes every key as a field.
 
 **Wazuh field mapping (verified with wazuh-logtest 4.14.11):** most keys keep
@@ -56,13 +57,13 @@ static fields are mapped:
 
 | event_type | outcome | reasons | extra fields | Threat | Rules | Status |
 |------------|---------|---------|--------------|--------|-------|--------|
-| auth.login | success / failure | bad_password, unknown_user, account_locked, rate_limited* | attempted_user; `lockout_started` (bool, on bad_password) | T01 | 100110-100113 | ✅ P1, lockout P2 |
+| auth.login | success / failure | bad_password, unknown_user, account_locked, rate_limited* | attempted_user; `lockout_started` (bool, on bad_password) | T01 | 100110-100116 | ✅ P1, lockout P2 |
 | auth.register | success / failure | duplicate_user | attempted_user (failure) | T02 | - | ✅ P1 |
-| auth.token | failure | missing_token, invalid_token, expired_token, malformed_token, **revoked_token** | - | T06 | 100150 | ✅ P1, revoked P2 |
+| auth.token | failure | missing_token, invalid_token, expired_token, malformed_token, **revoked_token** | - | T06 | 100150-100152 | ✅ P1, revoked P2 |
 | auth.logout | success | - | - | - | - | ✅ P2 |
-| account.access | success / failure | not_owner, not_found | target_account_id (int, null on the list endpoint), result_count (list/history) | T03 | 100120/100121 (P3) | ✅ P2 |
-| transfer.create | success / failure | negative_amount, zero_amount, over_limit, insufficient_funds, same_account, not_owner, not_found, duplicate_request, rate_limited* | amount (string, 2 decimals), currency, from_account_id, to_account_id, idempotency_key; transfer_id (success); limit = `per_transfer` / `daily` (over_limit); side = `from` / `to` (not_owner / not_found) | T04 | 100130/100131 (P3) | ✅ P2 |
-| admin.access | success / failure | forbidden_role, unauthenticated | admin_action (success: `list_users`, `list_transfers`, `create_admin_cli`), result_count | T05 | 100140/100141 (P3) | ✅ P2 |
+| account.access | success / failure | not_owner, not_found | target_account_id (int, null on the list endpoint), result_count (list/history) | T03 | 100120/100121 | ✅ P2 |
+| transfer.create | success / failure | negative_amount, zero_amount, over_limit, insufficient_funds, same_account, not_owner, not_found, duplicate_request, rate_limited* | amount (string, 2 decimals), currency, from_account_id, to_account_id, idempotency_key; transfer_id (success); limit = `per_transfer` / `daily` (over_limit); side = `from` / `to` (not_owner / not_found) | T04 | 100130-100132 | ✅ P2 |
+| admin.access | success / failure | forbidden_role, unauthenticated | admin_action (success: `list_users`, `list_transfers`, `create_admin_cli`), result_count | T05 | 100140/100141 | ✅ P2 |
 | input.validation | failure | schema_error, suspicious_pattern* | fields (names only, comma-separated) | T07 | 100160 | ✅ P1 |
 | app.lifecycle | success | startup, shutdown | - | T10 | 100170 | ✅ P1 |
 
@@ -121,6 +122,18 @@ Phase 2 added two fields (backwards compatible, same schema version):
   bursts of `status: 429, rl: REJECTED` from one `srcip`.
 
 A request with an unknown `Host` header is answered **421** and never reaches the app.
+
+## Container feed
+
+`schema, ts, app, event_type, container`, plus fields per event:
+
+| event_type | extra fields | Rule |
+|------------|--------------|------|
+| container.exec | service, command | 100301 |
+| container.process | service, command | 100302 |
+| container.rogue | image, network | 100303 |
+| container.stop | service, exit_code | 100304 |
+| container.start | service, image | 100305 |
 
 ## Rules for producers
 

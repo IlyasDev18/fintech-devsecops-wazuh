@@ -157,3 +157,26 @@ changed version.
 **Decision:** `pip uninstall pip` after installing dependencies.
 **Why:** Trivy's only HIGH Python findings were pip's vendored libraries; the app never
 installs anything at runtime; an intruder loses an easy installer.
+
+## D-021 Container events through a host script, not the Docker socket (2026-12-25)
+**Decision:** `scripts/docker_watch.py` runs on the host, reads `docker events` and
+`docker top`, and writes `deploy/logs/docker/events.json`, which the agent tails.
+The agent stays in its container. **Closes the "revisit in Phase 3" of D-004.**
+**Why:** Wazuh's docker-listener needs the Docker socket inside the agent container,
+and control of that socket is root on the host. A log file keeps the one-way link
+used by the other feeds.
+**Rejected:** Socket mount (above); agent installed on the WSL host (needs root and a
+second install path, gains little here).
+**Trade-off:** one more process to start, and processes shorter than 5 s can be missed.
+
+## D-022 Correlate on the user for business abuse, on the IP for anonymous abuse (2026-12-25)
+**Decision:** IDOR and transfer rules group on `user_id`; login, token, admin and web
+rules group on `srcip`.
+**Why:** A logged-in attacker can change IP but not identity; an anonymous one has no
+identity to group on. Failures on different accounts are required for IDOR, so a stale
+bookmark reloaded eight times stays quiet.
+
+## D-023 The slow brute force stays undetected in Phase 3 (2026-12-25)
+**Decision:** No rule yet. `simulations/slow_brute_force.py` proves the gap, and rule ID
+100114 is reserved.
+**Why:** The plan keeps it for Phase 4, to show a gap being found, measured and closed.

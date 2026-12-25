@@ -1,11 +1,18 @@
 <!--
-  FinGuard custom Wazuh rules (IDs 100100-100299).
+  FinGuard custom Wazuh rules (IDs 100100-100399).
   Input: JSON lines from the log contract (docs/log-contract.md), decoded by
   Wazuh's built-in JSON decoder, so no custom decoder is needed.
-  NOTE: Wazuh's JSON decoder maps the key "user" to the static field dstuser,
-  so descriptions use $(dstuser). "srcip" maps to srcip (same_srcip works).
+  NOTE: Wazuh's JSON decoder maps some keys to static fields: "user" becomes
+  dstuser, "srcip" stays srcip, "url" and "status" are static too.
   Each rule names its threat (docs/threat-model.md) and MITRE technique.
-  Test with:  monitoring/logtest.sh  (wraps wazuh-logtest)
+
+  1001xx application feed   1002xx Nginx feed   1003xx host (Docker, FIM, logs)
+
+  Single events stay at level 3-8. Correlations are level 10+: those are the
+  alerts an analyst acts on.
+
+  Tests: monitoring/tests/test_rules.py          (offline, wazuh-logtest)
+         monitoring/tests/run_simulations.py     (live attacks, end to end)
 -->
 
 <group name="finguard,">
@@ -18,7 +25,7 @@
     <description>FinGuard: application security event</description>
   </rule>
 
-  <!-- T01: credential brute force / stuffing -->
+  <!-- ===== T01: credential attacks ===== -->
   <rule id="100110" level="5">
     <if_sid>100100</if_sid>
     <field name="event_type">^auth.login$</field>
@@ -42,26 +49,145 @@
     <mitre>
       <id>T1110.001</id>
     </mitre>
-    <group>authentication_failures,</group>
+    <group>authentication_failures,finguard_credential_attack,</group>
+  </rule>
+
+  <!-- Same volume, but a different username each time: leaked user/password pairs.
+       One level above 100111 so that it wins when both match. -->
+  <rule id="100115" level="11" frequency="10" timeframe="120">
+    <if_matched_sid>100110</if_matched_sid>
+    <same_srcip />
+    <different_field>attempted_user</different_field>
+    <description>FinGuard: credential stuffing - 10+ different usernames tried from $(srcip) in 2 minutes</description>
+    <mitre>
+      <id>T1110.004</id>
+    </mitre>
+    <group>authentication_failures,finguard_credential_attack,</group>
+  </rule>
+
+  <!-- One account attacked from several IPs, each below the per-IP threshold. -->
+  <rule id="100116" level="11" frequency="6" timeframe="300">
+    <if_matched_sid>100110</if_matched_sid>
+    <same_field>attempted_user</same_field>
+    <different_srcip />
+    <description>FinGuard: distributed brute force - '$(attempted_user)' attacked from several IPs (last: $(srcip))</description>
+    <mitre>
+      <id>T1110.001</id>
+    </mitre>
+    <group>authentication_failures,finguard_credential_attack,</group>
   </rule>
 
   <rule id="100113" level="12" timeframe="300">
     <if_sid>100112</if_sid>
-    <if_matched_sid>100111</if_matched_sid>
+    <if_matched_group>finguard_credential_attack</if_matched_group>
     <same_srcip />
-    <description>FinGuard: successful login for '$(dstuser)' from $(srcip) after a brute force</description>
+    <description>FinGuard: successful login for '$(dstuser)' from $(srcip) after a credential attack</description>
     <mitre>
       <id>T1110</id>
+      <id>T1078</id>
     </mitre>
     <group>authentication_success,</group>
   </rule>
 
-  <!-- T06: token tampering (single event, correlated in Phase 3) -->
+  <!-- 100114 is RESERVED for the slow brute force (Phase 4). Until then
+       simulations/slow_brute_force.py is a known, demonstrated detection gap. -->
+
+  <!-- ===== T03: IDOR ===== -->
+  <!-- not_owner AND not_found: someone walking through IDs hits both. -->
+  <rule id="100120" level="5">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^account.access$</field>
+    <field name="outcome">^failure$</field>
+    <description>FinGuard: '$(dstuser)' refused access to account $(target_account_id) ($(reason))</description>
+  </rule>
+
+  <rule id="100121" level="10" frequency="5" timeframe="300">
+    <if_matched_sid>100120</if_matched_sid>
+    <same_field>user_id</same_field>
+    <different_field>target_account_id</different_field>
+    <description>FinGuard: IDOR probing - '$(dstuser)' tried 5+ accounts of other users in 5 minutes</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1087</id>
+    </mitre>
+    <group>attack,</group>
+  </rule>
+
+  <!-- ===== T04: transfer abuse ===== -->
+  <rule id="100130" level="4">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^transfer.create$</field>
+    <field name="outcome">^failure$</field>
+    <description>FinGuard: transfer refused for '$(dstuser)' ($(reason), amount $(amount))</description>
+    <group>finguard_transfer_refused,</group>
+  </rule>
+
+  <!-- Never an accident: the source account belongs to someone else. -->
+  <rule id="100132" level="8">
+    <if_sid>100130</if_sid>
+    <field name="reason">^not_owner$</field>
+    <field name="side">^from$</field>
+    <description>FinGuard: '$(dstuser)' tried to move $(amount) out of account $(from_account_id), which is not theirs</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+    <group>finguard_transfer_refused,attack,</group>
+  </rule>
+
+  <!-- MITRE: T1657 (Financial Theft) fits better, but the ATT&CK version shipped
+       with Wazuh 4.14 does not have it, so Wazuh cannot resolve it. -->
+  <rule id="100131" level="10" frequency="5" timeframe="120">
+    <if_matched_group>finguard_transfer_refused</if_matched_group>
+    <same_field>user_id</same_field>
+    <description>FinGuard: transfer abuse - 5+ refused transfers by '$(dstuser)' in 2 minutes</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+    <group>attack,</group>
+  </rule>
+
+  <!-- ===== T05: privilege escalation ===== -->
+  <rule id="100140" level="6">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^admin.access$</field>
+    <field name="outcome">^failure$</field>
+    <description>FinGuard: admin endpoint refused for '$(dstuser)' from $(srcip) ($(reason))</description>
+  </rule>
+
+  <rule id="100141" level="10" frequency="3" timeframe="300">
+    <if_matched_sid>100140</if_matched_sid>
+    <same_srcip />
+    <description>FinGuard: privilege escalation attempt - 3+ refused admin calls from $(srcip) in 5 minutes</description>
+    <mitre>
+      <id>T1068</id>
+    </mitre>
+    <group>attack,</group>
+  </rule>
+
+  <!-- ===== T06: token tampering ===== -->
   <rule id="100150" level="4">
     <if_sid>100100</if_sid>
     <field name="event_type">^auth.token$</field>
     <field name="outcome">^failure$</field>
     <description>FinGuard: rejected token from $(srcip) ($(reason))</description>
+  </rule>
+
+  <!-- A missing or expired token is normal client behaviour: own ID, so that it
+       is not counted by the tampering correlation. -->
+  <rule id="100152" level="3">
+    <if_sid>100150</if_sid>
+    <field name="reason">^missing_token$|^expired_token$</field>
+    <description>FinGuard: request without a valid session from $(srcip) ($(reason))</description>
+  </rule>
+
+  <rule id="100151" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100150</if_matched_sid>
+    <same_srcip />
+    <description>FinGuard: token tampering - 5+ forged, malformed or revoked tokens from $(srcip) in 2 minutes</description>
+    <mitre>
+      <id>T1550.001</id>
+    </mitre>
+    <group>attack,</group>
   </rule>
 
   <!-- T07: input validation failure (context for web-attack rules) -->
@@ -79,6 +205,9 @@
   </rule>
 
   <!-- ======================== Nginx feed (finguard.nginx.v1) ======================== -->
+  <!-- "url" is the raw request line, so signatures accept plain AND %-encoded
+       characters. Request bodies are not logged: a payload in a JSON body is
+       visible only as input.validation (100160) or a failed login. -->
 
   <rule id="100200" level="0">
     <decoded_as>json</decoded_as>
@@ -86,6 +215,183 @@
     <description>FinGuard: Nginx access</description>
   </rule>
 
-  <!-- Phase 3 adds SQLi/XSS signatures, scanner user agents and 4xx bursts here. -->
+  <!-- ===== T07: web attack signatures ===== -->
+  <!-- \x3c is "less than": Wazuh does not decode &lt; inside a pcre2 pattern. -->
+  <rule id="100210" level="7">
+    <if_sid>100200</if_sid>
+    <url type="pcre2">(?i)(union(\s|\+|%20|/\*.*?\*/)+(all(\s|\+|%20)+)?select|('|%27)(\s|\+|%20)*(or|and)(\s|\+|%20)|(;|%3b)(\s|\+|%20)*(drop|insert|update|delete)(\s|\+|%20)|(pg_sleep|sleep|benchmark)(\(|%28)|information_schema)</url>
+    <description>FinGuard: SQL injection attempt from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>web,attack,finguard_web_attack,</group>
+  </rule>
+
+  <rule id="100211" level="7">
+    <if_sid>100200</if_sid>
+    <url type="pcre2">(?i)((\x3c|%3c)(\s|%20)*/?(script|img|svg|iframe)|javascript(:|%3a)|on(error|load|click)(\s|%20)*(=|%3d))</url>
+    <description>FinGuard: XSS attempt from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>web,attack,finguard_web_attack,</group>
+  </rule>
+
+  <rule id="100212" level="7">
+    <if_sid>100200</if_sid>
+    <url type="pcre2">(?i)((\.|%2e){2}(/|\\|%2f|%5c)|/etc/passwd|/\.(git|env|ssh|aws)\b|/wp-(admin|login)|/phpmyadmin)</url>
+    <description>FinGuard: path traversal or sensitive file probe from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1083</id>
+    </mitre>
+    <group>web,attack,finguard_web_attack,</group>
+  </rule>
+
+  <rule id="100213" level="6">
+    <if_sid>100200</if_sid>
+    <field name="user_agent" type="pcre2">(?i)(sqlmap|nikto|nuclei|nmap|masscan|zgrab|gobuster|dirbuster|feroxbuster|ffuf|wpscan|hydra|acunetix|nessus)</field>
+    <description>FinGuard: scanner user agent from $(srcip): $(user_agent)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+    <group>web,recon,finguard_web_attack,</group>
+  </rule>
+
+  <rule id="100214" level="10" frequency="5" timeframe="120">
+    <if_matched_group>finguard_web_attack</if_matched_group>
+    <same_srcip />
+    <description>FinGuard: web attack campaign - 5+ attack or scanner requests from $(srcip) in 2 minutes</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1595.002</id>
+    </mitre>
+    <group>web,attack,</group>
+  </rule>
+
+  <!-- Unknown paths answered by the app framework. A 404 on an account is an
+       ownership refusal, already covered by 100120/100121. -->
+  <rule id="100220" level="3">
+    <if_sid>100200</if_sid>
+    <status>^404$</status>
+    <url type="pcre2">^(?!/api/(accounts|transfers))</url>
+    <description>FinGuard: unknown path requested from $(srcip): $(url)</description>
+    <group>web,</group>
+  </rule>
+
+  <rule id="100221" level="10" frequency="15" timeframe="60">
+    <if_matched_sid>100220</if_matched_sid>
+    <same_srcip />
+    <description>FinGuard: endpoint scanning - 15+ unknown paths requested from $(srcip) in 1 minute</description>
+    <mitre>
+      <id>T1595.003</id>
+    </mitre>
+    <group>web,recon,</group>
+  </rule>
+
+  <!-- ===== T01 / T12: rate limiting ===== -->
+  <rule id="100230" level="3">
+    <if_sid>100200</if_sid>
+    <status>^429$</status>
+    <description>FinGuard: request from $(srcip) refused by the rate limit: $(url)</description>
+    <group>web,</group>
+  </rule>
+
+  <rule id="100231" level="10" frequency="20" timeframe="60">
+    <if_matched_sid>100230</if_matched_sid>
+    <same_srcip />
+    <description>FinGuard: request flood - 20+ rate-limited requests from $(srcip) in 1 minute</description>
+    <mitre>
+      <id>T1499</id>
+    </mitre>
+    <group>web,attack,</group>
+  </rule>
+
+  <!-- ===== T13: Host header injection ===== -->
+  <rule id="100240" level="5">
+    <if_sid>100200</if_sid>
+    <status>^421$</status>
+    <description>FinGuard: request with an unknown Host header from $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>web,</group>
+  </rule>
+
+  <!-- ================= Container feed (finguard.docker.v1, T10) ================= -->
+  <!-- Written on the host by scripts/docker_watch.py. -->
+
+  <rule id="100300" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="schema">^finguard.docker.v1$</field>
+    <description>FinGuard: container event</description>
+  </rule>
+
+  <rule id="100301" level="8">
+    <if_sid>100300</if_sid>
+    <field name="event_type">^container.exec$</field>
+    <description>FinGuard: command executed inside $(container): $(command)</description>
+    <mitre>
+      <id>T1609</id>
+    </mitre>
+  </rule>
+
+  <rule id="100302" level="10">
+    <if_sid>100300</if_sid>
+    <field name="event_type">^container.process$</field>
+    <description>FinGuard: unexpected process in $(container): $(command)</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,</group>
+  </rule>
+
+  <rule id="100303" level="12">
+    <if_sid>100300</if_sid>
+    <field name="event_type">^container.rogue$</field>
+    <description>FinGuard: foreign container $(container) ($(image)) joined $(network)</description>
+    <mitre>
+      <id>T1610</id>
+    </mitre>
+    <group>attack,</group>
+  </rule>
+
+  <rule id="100304" level="5">
+    <if_sid>100300</if_sid>
+    <field name="event_type">^container.stop$</field>
+    <description>FinGuard: container $(container) stopped (exit code $(exit_code))</description>
+    <mitre>
+      <id>T1489</id>
+    </mitre>
+  </rule>
+
+  <rule id="100305" level="3">
+    <if_sid>100300</if_sid>
+    <field name="event_type">^container.start$</field>
+    <description>FinGuard: container $(container) started</description>
+  </rule>
+
+  <!-- ================= File integrity (Wazuh syscheck, T10 / T11) ================= -->
+
+  <rule id="100310" level="10">
+    <if_sid>550,553,554</if_sid>
+    <field name="file">^/fim/</field>
+    <description>FinGuard: deployed file changed: $(file)</description>
+    <mitre>
+      <id>T1565.001</id>
+    </mitre>
+    <group>syscheck,finguard_fim,</group>
+  </rule>
+
+  <!-- Contract logs only ever grow (or are rotated). Shrinking = lines removed. -->
+  <rule id="100320" level="12">
+    <if_sid>592</if_sid>
+    <match>/logs/</match>
+    <description>FinGuard: a security log was truncated - possible evidence tampering</description>
+    <mitre>
+      <id>T1070.002</id>
+    </mitre>
+    <group>attack,finguard_log_tampering,</group>
+  </rule>
 
 </group>

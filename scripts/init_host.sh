@@ -26,7 +26,10 @@ scripts/init_tls.sh
 #   nginx -> uid 101   (nginx-unprivileged)
 # The agent reads them read-only as root; your user can still read (0755/0644).
 # chown needs root: a throwaway container does it without sudo.
-mkdir -p deploy/logs/app deploy/logs/nginx
+mkdir -p deploy/logs/app deploy/logs/nginx deploy/logs/docker
+# docker -> your user (scripts/docker_watch.py). It must exist before the agent
+# starts: the agent looks for new files only every 64 s and would miss the first events.
+touch deploy/logs/docker/events.json
 docker run --rm -v "$ROOT/deploy/logs:/logs" alpine:3 sh -c '
   chown -R 10001:10001 /logs/app   && chmod 755 /logs/app
   chown -R 101:101     /logs/nginx && chmod 755 /logs/nginx

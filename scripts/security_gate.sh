@@ -61,7 +61,8 @@ trivy() {
   local status=0
   docker run --rm -v "$ROOT:/src:ro" -v "$REPORT_DIR:/reports" -v trivy-cache:/root/.cache/trivy \
     "$TRIVY_IMAGE" "$@" --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-    --format json > "$REPORT_DIR/$report"
+    --format json > "$REPORT_DIR/$report" \
+    || { echo "trivy could not run (database update failed?): not a clean result" >&2; return 1; }
   docker run --rm -v "$ROOT:/src:ro" -v "$REPORT_DIR:/reports" -v trivy-cache:/root/.cache/trivy \
     "$TRIVY_IMAGE" "$@" --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
     --skip-db-update --exit-code 1 || status=1

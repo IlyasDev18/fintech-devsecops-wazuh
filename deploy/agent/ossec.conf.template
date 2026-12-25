@@ -39,9 +39,26 @@
     <location>/logs/nginx/access.json</location>
   </localfile>
 
-  <!-- Phase 1: host-level modules off. Phase 3 adds FIM, Docker events and
-       process monitoring (agent moves to the WSL host, see decision D-004). -->
-  <syscheck><disabled>yes</disabled></syscheck>
+  <!-- Feed 3: container activity, written on the host by scripts/docker_watch.py -->
+  <localfile>
+    <log_format>json</log_format>
+    <location>/logs/docker/events.json</location>
+  </localfile>
+
+  <!-- File integrity (T10): what is deployed, watched in real time. The log
+       folders are not here: they change all the time. Logcollector reports a
+       log that shrinks (rule 100320). -->
+  <syscheck>
+    <disabled>no</disabled>
+    <frequency>3600</frequency>
+    <scan_on_start>yes</scan_on_start>
+    <directories realtime="yes" check_all="yes">/fim/app,/fim/nginx</directories>
+    <ignore type="sregex">__pycache__|.pytest_cache|.pyc$|.swp$</ignore>
+    <skip_nfs>yes</skip_nfs>
+  </syscheck>
+
+  <!-- Other host-level modules stay off: they would describe the agent's own
+       container, not the host. -->
   <rootcheck><disabled>yes</disabled></rootcheck>
   <sca><enabled>no</enabled></sca>
   <wodle name="syscollector"><disabled>yes</disabled></wodle>

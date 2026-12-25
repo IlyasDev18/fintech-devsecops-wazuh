@@ -1,4 +1,4 @@
-# FinGuard application stack (Phase 2: hardened, TLS at the edge).
+# FinGuard application stack (hardened, TLS at the edge).
 # The Wazuh SIEM is a SEPARATE compose project in ../monitoring.
 # The only link between them: the agent's WAZUH_MANAGER address (ports 1514/1515).
 #
@@ -136,6 +136,22 @@ services:
       attacker-net:
         ipv4_address: 172.28.10.12
 
+  attacker3:
+    <<: *hardening
+    image: finguard/attacker:dev
+    depends_on: [attacker1]
+    command: ["sleep", "infinity"]
+    environment: *attacker_env
+    secrets: [ca_cert]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    volumes:
+      - ../simulations:/sims:ro
+    networks:
+      attacker-net:
+        ipv4_address: 172.28.10.13
+
   wazuh-agent:
     <<: *hardening
     build:
@@ -152,6 +168,8 @@ services:
     mem_limit: 512m
     volumes:
       - ./logs:/logs:ro
+      - ../app:/fim/app:ro       # file integrity monitoring (read-only)
+      - ./nginx:/fim/nginx:ro
       - agent_keys:/keystore   # keeps the enrollment key across restarts
     networks: [agent-net]
 
