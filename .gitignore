@@ -5,7 +5,7 @@ deploy/secrets/
 # Runtime logs (the folders are kept with .gitkeep)
 deploy/logs/**/*.json
 deploy/logs/**/*.log
-deploy/logs/**/*.json.1
+deploy/logs/**/*.json.[0-9]
 deploy/logs/**/*.pid
 
 # Official Wazuh files + certificates now live in ~/finguard-siem (monitoring/setup.sh);

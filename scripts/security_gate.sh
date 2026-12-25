@@ -26,12 +26,13 @@ APP_IMAGE="${APP_IMAGE:-finguard/app:ci}"
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
-# T08: secrets in git. Scans the WHOLE history (a secret removed in a later
-# commit is still leaked). Locally, also scans uncommitted changes to tracked files.
+# T08: secrets in git. Scans the WHOLE history of the current branch (a secret
+# removed in a later commit is still leaked). Not other branches: each is scanned on
+# its own push, and one bad branch must not turn main red. Locally, also scans uncommitted changes to tracked files.
 gate_secrets() {
   say "secrets: gitleaks (git history)"
   docker run --rm -u "$U" -v "$ROOT:/repo" -v "$REPORT_DIR:/reports" "$GITLEAKS_IMAGE" \
-    git /repo --redact --no-banner --exit-code 1 \
+    git /repo --log-opts=HEAD --redact --no-banner --exit-code 1 \
     --report-format json --report-path /reports/gitleaks.json
   if [ -z "${CI:-}" ] && ! git diff --quiet HEAD 2>/dev/null; then
     say "secrets: gitleaks (uncommitted changes)"

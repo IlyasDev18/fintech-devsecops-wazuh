@@ -25,10 +25,9 @@ docker run --rm --net host --pid host --userns host --cap-add audit_control \
   -v /etc:/etc:ro -v /var/lib:/var/lib:ro \
   -v /usr/lib/systemd:/usr/lib/systemd:ro \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
-  -v "$OUT:/out" \
   --label docker_bench_security \
-  "local/docker-bench-security:$TAG" -i finguard -l /out/docker-bench.log \
-  | sed 's/\x1b\[[0-9;]*m//g' | tee "$OUT/docker-bench-console.txt"
+  "local/docker-bench-security:$TAG" -i finguard \
+  | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/Users: .*/Users: (removed)/' | tee "$OUT/docker-bench-console.txt"
 
 echo
-echo "Saved: $OUT/docker-bench.log (summary at the end). Record the notes in docs/hardening.md."
+echo "Saved: $OUT/docker-bench-console.txt (score at the end). Record the notes in docs/hardening.md."

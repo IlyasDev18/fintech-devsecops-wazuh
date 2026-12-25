@@ -2,6 +2,7 @@
 """Container monitor (threat T10): writes Docker activity as JSON lines for the SIEM.
 
   scripts/docker_watch.py start | stop | status | run
+  (scripts/install_services.sh makes it start on its own; then use systemctl)
 
 Runs on the HOST and writes deploy/logs/docker/events.json (schema
 finguard.docker.v1), which the Wazuh agent tails like any other contract log.
@@ -12,6 +13,7 @@ container, and whoever controls that socket is root on the host (decision D-021)
   container.process  a process that is not on the container's allowlist (polled)
   container.rogue    a container from outside the project joined a FinGuard network
   container.start / container.stop
+  monitor.start / monitor.stop   this script itself: a stopped monitor is blind
 
 Limits: a process that lives less than POLL_SECONDS can be missed, and the
 attacker containers are not monitored (they are the lab's tool boxes).
@@ -152,7 +154,15 @@ def guarded_poll() -> None:
             time.sleep(POLL_SECONDS)
 
 
+def on_stop(*_) -> None:
+    # os._exit: the main thread may hold the write lock or be blocked reading events.
+    threading.Thread(target=lambda: (write("monitor.stop", "-"), os._exit(0))).start()
+
+
 def run() -> None:
+    PID_FILE.write_text(str(os.getpid()))
+    signal.signal(signal.SIGTERM, on_stop)
+    write("monitor.start", "-")
     threading.Thread(target=guarded_poll, daemon=True).start()
     while True:  # "docker events" ends when the Docker daemon restarts
         with subprocess.Popen(["docker", "events", "--filter", "type=container", "--filter", "type=network",
@@ -188,11 +198,14 @@ def main() -> int:
         with (LOG_DIR / "watch.log").open("a") as out:
             p = subprocess.Popen([sys.executable, __file__, "run"], stdout=out, stderr=out,
                                  stdin=subprocess.DEVNULL, start_new_session=True)
-        PID_FILE.write_text(str(p.pid))
         print(f"started (pid {p.pid}), writing {LOG_FILE}")
     elif command == "stop":
         if pid:
-            os.killpg(pid, signal.SIGTERM)  # its own session: also ends "docker events"
+            os.kill(pid, signal.SIGTERM)  # "docker events" ends with its pipe
+            for _ in range(30):
+                if not running_pid():
+                    break
+                time.sleep(0.1)
         PID_FILE.unlink(missing_ok=True)
         print("stopped" if pid else "not running")
     elif command == "status":
