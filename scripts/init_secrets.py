@@ -14,6 +14,7 @@ SECRETS_DIR = Path(__file__).resolve().parent.parent / "deploy" / "secrets"
 SECRETS = {
     "db_password.txt": lambda: secrets.token_urlsafe(32),
     "jwt_secret.txt": lambda: secrets.token_urlsafe(48),
+    "wazuh_enroll.txt": lambda: secrets.token_urlsafe(24),  # agent enrollment password
 }
 
 

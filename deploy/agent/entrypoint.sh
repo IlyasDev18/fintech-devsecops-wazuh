@@ -21,6 +21,11 @@ if [ -s "$STORE" ]; then
     chmod 0640 "$KEYS"
 fi
 
+# Password for enrolling with the manager (monitoring/secure.sh).
+if [ -s /run/secrets/wazuh_enroll ]; then
+    install -o root -g wazuh -m 0640 /run/secrets/wazuh_enroll /var/ossec/etc/authd.pass
+fi
+
 trap '/var/ossec/bin/wazuh-control stop; exit 0' TERM INT
 
 /var/ossec/bin/wazuh-control start

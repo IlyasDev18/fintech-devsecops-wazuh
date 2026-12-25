@@ -114,6 +114,7 @@ services:
     read_only: true
     tmpfs: [/tmp]
     mem_limit: 256m
+    cpus: 1.0
     volumes:
       - ../simulations:/sims:ro
     networks:
@@ -130,6 +131,7 @@ services:
     read_only: true
     tmpfs: [/tmp]
     mem_limit: 256m
+    cpus: 1.0
     volumes:
       - ../simulations:/sims:ro
     networks:
@@ -146,6 +148,7 @@ services:
     read_only: true
     tmpfs: [/tmp]
     mem_limit: 256m
+    cpus: 1.0
     volumes:
       - ../simulations:/sims:ro
     networks:
@@ -164,8 +167,10 @@ services:
       WAZUH_AGENT_NAME: finguard-docker-host
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    secrets: [wazuh_enroll]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL]
     mem_limit: 512m
+    cpus: 1.0
     volumes:
       - ./logs:/logs:ro
       - ../app:/fim/app:ro       # file integrity monitoring (read-only)
@@ -192,6 +197,8 @@ secrets:
     file: ./secrets/db_password.txt
   jwt_secret:
     file: ./secrets/jwt_secret.txt
+  wazuh_enroll:
+    file: ./secrets/wazuh_enroll.txt
   tls_cert:
     file: ./secrets/tls/server.crt
   tls_key:

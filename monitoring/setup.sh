@@ -16,4 +16,4 @@ else
     echo "indexer certificates already generated"
 fi
 
-echo "Setup done. Start the SIEM with: ./up.sh"
+echo "Setup done. Replace the default passwords and start the SIEM with: ./secure.sh"
