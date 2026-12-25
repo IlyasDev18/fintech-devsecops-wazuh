@@ -1,11 +1,12 @@
-"""Simulation: brute force slow enough to stay under the detection threshold.
+"""Simulation: brute force slow enough to stay under the fast detection rule.
 
 Threat:   T01 credential brute force / stuffing
-Expected: 100110 per attempt, but NO correlation alert: this is the KNOWN GAP.
-          At one try every 15 s, at most 9 failures fall in the 2-minute window of
-          100111 (threshold 10). It also stays under the app's lockout (15 failures
-          in 15 min) and the Nginx limit, so the final login succeeds with nothing
-          above level 5 in the SIEM. Phase 4 closes the gap (reserved rule 100114).
+Expected: 100114  slow brute force: 8+ failures on one account in 1 hour (level 9)
+          100113  the attacked account logs in (level 13, T1110 / T1078)
+          NOT 100111: at one try every 15 s, at most 9 failures fall in its 2-minute
+          window (threshold 10). It also stays under the app's lockout (15 failures
+          in 15 min) and the Nginx limit, so the final login SUCCEEDS.
+          In Phase 3 nothing above level 5 was raised: this was the known gap.
 
   docker compose exec attacker3 python /sims/slow_brute_force.py
 """
@@ -25,7 +26,7 @@ def main() -> int:
     p.add_argument("--attempts", type=int, default=12)
     p.add_argument("--delay", type=float, default=15.0)
     args = p.parse_args()
-    banner("Slow brute force", ["none above level 5 (known gap)"])
+    banner("Slow brute force", ["100114 slow brute force (T1110.001)", "100113 account compromised (T1110)"])
     user, password = f"slow_{uuid.uuid4().hex[:8]}", uuid.uuid4().hex
     post("/api/auth/register", {"username": user, "password": password}).raise_for_status()
 
@@ -38,7 +39,7 @@ def main() -> int:
     statuses.append(post("/api/auth/login", {"username": user, "password": password}).status_code)
     print(f"final login as {user} with the guessed password -> {statuses[-1]}")
     summary(statuses, started)
-    return 0 if statuses[-1] == 200 else 1  # 0 = the gap was demonstrated
+    return 0 if statuses[-1] == 200 else 1  # 0 = the attack reached its goal
 
 
 if __name__ == "__main__":

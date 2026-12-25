@@ -2,8 +2,9 @@
 
 Threat:   T01 credential brute force / stuffing
 Expected: 100110  login failure                     (each attempt, level 5)
+          100114  8+ failures on one account, 1 h (level 9, MITRE T1110.001)
           100111  brute force: 10+ failures, 2 min  (level 10, MITRE T1110.001)
-          100113  success after brute force          (level 12, MITRE T1110) - only with --crack
+          100113  success after brute force          (level 13, MITRE T1110) - only with --crack
 
 Run from an attacker container (NOT from the host, see the NAT note in the brief):
   docker compose exec attacker1 python /sims/brute_force.py --setup --crack

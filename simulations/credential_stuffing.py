@@ -2,7 +2,7 @@
 
 Threat:   T01 credential brute force / stuffing
 Expected: 100115  10+ different usernames from one IP in 2 min (level 11, T1110.004)
-          100113  success after a credential attack (level 12) - one leaked pair is valid
+          100117  login from the stuffing IP (level 12) - one leaked pair is valid
 
   docker compose exec attacker2 python /sims/credential_stuffing.py
 """
@@ -17,7 +17,7 @@ from common import banner, post, summary
 
 def main() -> None:
     banner("Credential stuffing", ["100115 credential stuffing (T1110.004)",
-                                   "100113 successful login after a credential attack (T1110)"])
+                                   "100117 login from the stuffing IP (T1110.004)"])
     # One customer reused a password that is in the leak.
     victim, reused = f"reuser_{uuid.uuid4().hex[:8]}", uuid.uuid4().hex
     print(f"setup: register {victim} -> {post('/api/auth/register', {'username': victim, 'password': reused}).status_code}")

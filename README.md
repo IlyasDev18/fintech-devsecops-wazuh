@@ -126,6 +126,6 @@ Create an admin (there is no API for it):
 | 1. Foundation & skeleton | Threat model draft, log contract, register/login, networks, Nginx, Wazuh ingestion, first rules | ✅ |
 | 2. Secure build & DevSecOps | Accounts, transfers, admin; CI gate (SAST, secrets, Trivy, Hadolint, Checkov); TLS, rate limiting, hardening | ✅ (Docker Bench run pending) |
 | 3. Detection engineering | 8-10 rules, attacker scripts per threat, MITRE mapping, FIM/Docker events | ✅ (`docs/detection.md`) |
-| 4. Evaluation & delivery | Coverage matrix, gap tuning, report, demo | |
+| 4. Evaluation & delivery | Coverage matrix, gap tuning, report, demo | Evaluation ✅ (`docs/evaluation.md`), report + demo to do |
 
 See `PROJECT_PHASES_AND_LOG_CONTRACT.txt` and `docs/`.

@@ -57,7 +57,7 @@ static fields are mapped:
 
 | event_type | outcome | reasons | extra fields | Threat | Rules | Status |
 |------------|---------|---------|--------------|--------|-------|--------|
-| auth.login | success / failure | bad_password, unknown_user, account_locked, rate_limited* | attempted_user; `lockout_started` (bool, on bad_password) | T01 | 100110-100116 | ✅ P1, lockout P2 |
+| auth.login | success / failure | bad_password, unknown_user, account_locked, rate_limited* | attempted_user; `lockout_started` (bool, on bad_password) | T01 | 100110-100117 | ✅ P1, lockout P2 |
 | auth.register | success / failure | duplicate_user | attempted_user (failure) | T02 | - | ✅ P1 |
 | auth.token | failure | missing_token, invalid_token, expired_token, malformed_token, **revoked_token** | - | T06 | 100150-100152 | ✅ P1, revoked P2 |
 | auth.logout | success | - | - | - | - | ✅ P2 |
@@ -111,7 +111,7 @@ or bad, and every schema failure emits `input.validation`.
 
 ## Nginx feed
 
-`schema, ts, app, srcip, method, url (raw URI), protocol, tls, status, bytes, rt,
+`schema, ts, app, srcip, method, url (raw URI), raw, protocol, tls, status, bytes, rt,
 upstream_status, rl, referer, user_agent, request_id`. Defined in
 `deploy/nginx/nginx.conf` with `escape=json`.
 
@@ -120,6 +120,9 @@ Phase 2 added two fields (backwards compatible, same schema version):
 - `rl`: Nginx `$limit_req_status`: `PASSED`, `REJECTED` (answered 429), or
   empty when no limit applies. Brute force against the rate limit shows as
   bursts of `status: 429, rl: REJECTED` from one `srcip`.
+
+Phase 4 added `raw`: the raw request line, only when Nginx could not parse the request
+(`status: 400`, empty `url`). Empty otherwise.
 
 A request with an unknown `Host` header is answered **421** and never reaches the app.
 

@@ -67,15 +67,24 @@ def docker(event_type: str, **kw) -> str:
 CASES: list[tuple[str, list[str], set[int], set[int]]] = [
     ("login: single failure", [login()], {100110}, {100111}),
     ("login: single success", [login(ok=True)], {100112}, {100113}),
-    ("brute force", [login()] * 10, {100111}, {100115, 100116}),
+    ("brute force", [login()] * 11, {100111}, {100115, 100116}),
     ("brute force: 9 is below the threshold", [login()] * 9, {100110}, {100111, 100115}),
     ("brute force: 5+5 from two IPs is not per-IP", [login(ip=A)] * 5 + [login("bob", ip=B)] * 5, set(), {100111}),
-    ("success after brute force", [login()] * 10 + [login(ok=True)], {100111, 100113}, set()),
+    ("success after brute force", [login()] * 11 + [login(ok=True)], {100111, 100113}, set()),
     ("success after a few typos", [login()] * 3 + [login(ok=True)], {100112}, {100113}),
-    ("success from another IP during an attack", [login()] * 10 + [login(ok=True, ip=B)], {100112}, {100113}),
+    ("attacked account logs in from another IP", [login()] * 10 + [login(ok=True, ip=B)], {100113}, set()),
+    ("another customer behind the attacker's IP", [login()] * 10 + [login("carol", ok=True)], {100112},
+     {100113, 100117}),
+    ("fast attack still counts as brute force", [login()] * 12, {100114, 100111}, {100115}),
+    ("slow rule: 8 failures on one account", [login()] * 8, {100114}, {100111}),
+    ("slow rule: 7 is below the threshold", [login()] * 7, {100110}, {100114}),
+    ("slow rule: a new IP for every try", [login(ip=f"172.28.10.{20 + i}") for i in range(8)],
+     {100116}, {100111}),
+    ("slow rule: 9 people, one typo each", [login(f"p{i}") for i in range(9)], set(), {100114, 100115}),
+    ("success after a slow brute force", [login()] * 8 + [login(ok=True)], {100114, 100113}, set()),
     ("credential stuffing", [login(f"user{i}") for i in range(10)], {100115}, {100111}),
     ("success after stuffing", [login(f"user{i}") for i in range(10)] + [login("user99", ok=True)],
-     {100115, 100113}, set()),
+     {100115, 100117}, {100113}),
     ("distributed brute force", [login(ip=ip) for _ in range(6) for ip in (A, B)], {100116}, {100111}),
     ("two IPs, different accounts", [login(u, ip) for _ in range(6) for u, ip in (("a", A), ("b", B))],
      set(), {100116, 100111}),
@@ -97,6 +106,9 @@ CASES: list[tuple[str, list[str], set[int], set[int]]] = [
     ("admin: attempt", [admin()] * 3, {100140, 100141}, set()),
     ("admin: 2 is below the threshold", [admin()] * 2, {100140}, {100141}),
     ("admin: 1 from each IP + 1", [admin(A), admin(B), admin(A)], set(), {100141}),
+    ("admin: created from the CLI",
+     [app("admin.access", "success", ip="-", user="root2", user_id=9, admin_action="create_admin_cli")],
+     {100142}, {100140}),
     ("admin: success is silent",
      [app("admin.access", "success", user="root", user_id=1)] * 4, set(), {100140, 100141}),
 
@@ -122,13 +134,18 @@ CASES: list[tuple[str, list[str], set[int], set[int]]] = [
                              web("/", ua="Nikto/2.5")], {100214}, set()),
     ("web: normal URLs match no signature",
      [web(u, 200) for u in ("/api/accounts", "/api/accounts/12/transactions?limit=50", "/api/auth/me",
-                            "/x?q=order+and+selection", "/x?name=O%27Brien", "/x?sort=updated")],
-     set(), {100210, 100211, 100212, 100213, 100214}),
+                            "/x?q=order+and+selection", "/x?name=O%27Brien", "/x?sort=updated",
+                            "/x?q=caf%C3%A9%20au%20lait", "/x?once=1&online=true", "/x?q=50%25%20off",
+                            "/x?note=salt+and+pepper", "/onboarding", "/x?d=2026-12-25T10%3A00%3A00Z")],
+     set(), {100210, 100211, 100212, 100213, 100214, 100215}),
     ("scan: unknown paths", [web(f"/p{i}") for i in range(15)], {100220, 100221}, set()),
     ("scan: 14 is below the threshold", [web(f"/p{i}") for i in range(14)], {100220}, {100221}),
     ("scan: account 404s are not a scan", [web(f"/api/accounts/{i}") for i in range(20)], set(), {100220, 100221}),
     ("flood", [web("/health", 429)] * 20, {100230, 100231}, set()),
     ("flood: 19 is below the threshold", [web("/health", 429)] * 19, {100230}, {100231}),
+    ("malformed request", [web("", 400)], {100216}, {100220}),
+    ("server error", [web("/api/auth/login", 500)] * 5, {100250, 100251}, set()),
+    ("server error: 4 is below the threshold", [web("/api/auth/login", 500)] * 4, {100250}, {100251}),
     ("unknown Host header", [web("/", 421)], {100240}, set()),
 
     ("docker: exec", [docker("container.exec", command="sh")], {100301}, set()),
@@ -139,9 +156,29 @@ CASES: list[tuple[str, list[str], set[int], set[int]]] = [
 ]
 
 
+# Evasion round (Phase 4): the same attacks, disguised. "evades" entries are KNOWN
+# misses. They are asserted too, so docs/evaluation.md cannot drift from reality.
+CASES += [
+    ("evasion: SQL comments", [web("/x?q=1/**/UNION/**/SELECT/**/1")], {100210}, set()),
+    ("evasion: encoded letters", [web("/x?q=1+%55NION+%53ELECT+1")], {100215}, set()),
+    ("evasion: tab instead of space", [web("/x?q=1%09UNION%09SELECT%091")], {100210}, set()),
+    ("evasion: newline instead of space", [web("/x?q=1%27%0aOR%0a1=1")], {100210}, set()),
+    ("evasion: no spaces", [web("/x?q=1'||(select(1))||'")], {100210}, set()),
+    ("evasion: double-encoded XSS", [web("/x?q=%253Cscript%253Ealert(1)")], {100215}, set()),
+    ("evasion: rare XSS event", [web("/x?q=%22onpointerenter=alert(1)")], {100211}, set()),
+    ("evasion: slash before XSS event", [web("/x?q=%3Cbody/onpageshow=alert(1)%3E")], {100211}, set()),
+    ("evasion: double-encoded traversal", [web("/%252e%252e%252fetc")], {100215}, set()),
+    ("evasion: backslash traversal", [web("/..%5c..%5cwindows")], {100212}, set()),
+    ("evasion: IDOR repeated on 4 accounts", [idor(i % 4) for i in range(12)], set(), {100131}),
+    ("evades: browser user agent, one clean request", [web("/robots.txt", ua="Mozilla/5.0")], {100220}, {100213}),
+    ("evades: 7 tries per hour on one account", [login()] * 7 + [login(ok=True)], {100112}, {100113, 100114}),
+    ("evades: stuffing with 9 names from one IP", [login(f"s{i}") for i in range(9)], {100110}, {100115, 100111}),
+]
+
+
 def isolate(case_no: int, line: str) -> str:
     e = json.loads(line)
-    if "srcip" in e:
+    if e.get("srcip", "-") != "-":  # "-": event without a request (CLI)
         e["srcip"] = f"10.9.{case_no}.{e['srcip'].rsplit('.', 1)[1]}"
     if e.get("user_id") is not None:
         e["user_id"] += case_no * 1000

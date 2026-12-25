@@ -26,12 +26,18 @@
   </rule>
 
   <!-- ===== T01: credential attacks ===== -->
+  <!-- How Wazuh correlations share events (measured with wazuh-logtest):
+         - the event that raises a correlation is not counted again by the others,
+           so a fast attack on one account gives 100114 at the 8th failure and
+           100111 at the 11th;
+         - a rule only sees earlier alerts of a LOWER level than its own. Hence
+           slow (9), brute force (10), stuffing / distributed (11), success (12, 13). -->
   <rule id="100110" level="5">
     <if_sid>100100</if_sid>
     <field name="event_type">^auth.login$</field>
     <field name="outcome">^failure$</field>
     <description>FinGuard: login failure for '$(attempted_user)' from $(srcip) ($(reason))</description>
-    <group>authentication_failed,</group>
+    <group>authentication_failed,finguard_login_failure,</group>
   </rule>
 
   <rule id="100112" level="3">
@@ -43,45 +49,59 @@
   </rule>
 
   <rule id="100111" level="10" frequency="10" timeframe="120">
-    <if_matched_sid>100110</if_matched_sid>
+    <if_matched_group>finguard_login_failure</if_matched_group>
     <same_srcip />
     <description>FinGuard: brute force - 10+ failed logins from $(srcip) in 2 minutes</description>
     <mitre>
       <id>T1110.001</id>
     </mitre>
-    <group>authentication_failures,finguard_credential_attack,</group>
+    <group>authentication_failures,finguard_login_failure,finguard_account_attack,</group>
   </rule>
 
   <!-- Same volume, but a different username each time: leaked user/password pairs.
        One level above 100111 so that it wins when both match. -->
   <rule id="100115" level="11" frequency="10" timeframe="120">
-    <if_matched_sid>100110</if_matched_sid>
+    <if_matched_group>finguard_login_failure</if_matched_group>
     <same_srcip />
     <different_field>attempted_user</different_field>
     <description>FinGuard: credential stuffing - 10+ different usernames tried from $(srcip) in 2 minutes</description>
     <mitre>
       <id>T1110.004</id>
     </mitre>
-    <group>authentication_failures,finguard_credential_attack,</group>
+    <group>authentication_failures,finguard_login_failure,</group>
   </rule>
 
   <!-- One account attacked from several IPs, each below the per-IP threshold. -->
   <rule id="100116" level="11" frequency="6" timeframe="300">
-    <if_matched_sid>100110</if_matched_sid>
+    <if_matched_group>finguard_login_failure</if_matched_group>
     <same_field>attempted_user</same_field>
     <different_srcip />
     <description>FinGuard: distributed brute force - '$(attempted_user)' attacked from several IPs (last: $(srcip))</description>
     <mitre>
       <id>T1110.001</id>
     </mitre>
-    <group>authentication_failures,finguard_credential_attack,</group>
+    <group>authentication_failures,finguard_login_failure,finguard_account_attack,</group>
   </rule>
 
-  <rule id="100113" level="12" timeframe="300">
+  <!-- Phase 4: slow brute force. Counts per ACCOUNT over an hour, from any IP, so
+       pausing between tries or changing IP does not help. Level 9, not 10: a
+       forgetful user can reach it. -->
+  <rule id="100114" level="9" frequency="8" timeframe="3600">
+    <if_matched_group>finguard_login_failure</if_matched_group>
+    <same_field>attempted_user</same_field>
+    <description>FinGuard: slow brute force - 8+ failed logins on '$(attempted_user)' in 1 hour (last: $(srcip))</description>
+    <mitre>
+      <id>T1110.001</id>
+    </mitre>
+    <group>authentication_failures,finguard_login_failure,finguard_account_attack,</group>
+  </rule>
+
+  <!-- The attacked account itself logs in: treat as compromised, from any IP. -->
+  <rule id="100113" level="13" timeframe="3600">
     <if_sid>100112</if_sid>
-    <if_matched_group>finguard_credential_attack</if_matched_group>
-    <same_srcip />
-    <description>FinGuard: successful login for '$(dstuser)' from $(srcip) after a credential attack</description>
+    <if_matched_group>finguard_account_attack</if_matched_group>
+    <same_field>attempted_user</same_field>
+    <description>FinGuard: ACCOUNT COMPROMISED? '$(dstuser)' logged in from $(srcip) after a brute force on that account</description>
     <mitre>
       <id>T1110</id>
       <id>T1078</id>
@@ -89,8 +109,19 @@
     <group>authentication_success,</group>
   </rule>
 
-  <!-- 100114 is RESERVED for the slow brute force (Phase 4). Until then
-       simulations/slow_brute_force.py is a known, demonstrated detection gap. -->
+  <!-- After stuffing, the username that works is a new one, so only the IP links
+       them. It can also be a genuine customer behind the same NAT: check the user. -->
+  <rule id="100117" level="12" timeframe="300">
+    <if_sid>100112</if_sid>
+    <if_matched_sid>100115</if_matched_sid>
+    <same_srcip />
+    <description>FinGuard: '$(dstuser)' logged in from $(srcip), which was just running credential stuffing</description>
+    <mitre>
+      <id>T1110.004</id>
+      <id>T1078</id>
+    </mitre>
+    <group>authentication_success,</group>
+  </rule>
 
   <!-- ===== T03: IDOR ===== -->
   <!-- not_owner AND not_found: someone walking through IDs hits both. -->
@@ -190,6 +221,17 @@
     <group>attack,</group>
   </rule>
 
+  <!-- T05: admins are created by a CLI in the app container, never by the API. -->
+  <rule id="100142" level="8">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^admin.access$</field>
+    <field name="admin_action">^create_admin_cli$</field>
+    <description>FinGuard: new admin account '$(dstuser)' created from the command line</description>
+    <mitre>
+      <id>T1136</id>
+    </mitre>
+  </rule>
+
   <!-- T07: input validation failure (context for web-attack rules) -->
   <rule id="100160" level="3">
     <if_sid>100100</if_sid>
@@ -217,9 +259,10 @@
 
   <!-- ===== T07: web attack signatures ===== -->
   <!-- \x3c is "less than": Wazuh does not decode &lt; inside a pcre2 pattern. -->
+  <!-- "Space" also means + %09 %0a %a0 and /**/ : the classic filter evasions. -->
   <rule id="100210" level="7">
     <if_sid>100200</if_sid>
-    <url type="pcre2">(?i)(union(\s|\+|%20|/\*.*?\*/)+(all(\s|\+|%20)+)?select|('|%27)(\s|\+|%20)*(or|and)(\s|\+|%20)|(;|%3b)(\s|\+|%20)*(drop|insert|update|delete)(\s|\+|%20)|(pg_sleep|sleep|benchmark)(\(|%28)|information_schema)</url>
+    <url type="pcre2">(?i)(union(\s|\+|%20|%0[9a-d]|%a0|/\*.*?\*/)+(all(\s|\+|%20|%0[9a-d]|%a0|/\*.*?\*/)+)?select|('|%27)(\s|\+|%20|%0[9a-d]|%a0|/\*.*?\*/)*(or|and)(\s|\+|%20|%0[9a-d]|%a0|/\*.*?\*/)|('|%27)(\|\||%7c%7c)|(\(|%28)(\s|\+|%20|%0[9a-d]|%a0|/\*.*?\*/)*select\b|(;|%3b)(\s|\+|%20|%0[9a-d]|%a0|/\*.*?\*/)*(drop|insert|update|delete)(\s|\+|%20|%0[9a-d]|%a0|/\*.*?\*/)|(pg_sleep|sleep|benchmark)(\(|%28)|information_schema)</url>
     <description>FinGuard: SQL injection attempt from $(srcip): $(url)</description>
     <mitre>
       <id>T1190</id>
@@ -229,10 +272,23 @@
 
   <rule id="100211" level="7">
     <if_sid>100200</if_sid>
-    <url type="pcre2">(?i)((\x3c|%3c)(\s|%20)*/?(script|img|svg|iframe)|javascript(:|%3a)|on(error|load|click)(\s|%20)*(=|%3d))</url>
+    <url type="pcre2">(?i)((\x3c|%3c)(\s|%20)*/?(script|img|svg|iframe)|javascript(:|%3a)|(["'/\s+]|%2[0279bf]|%0[9ad])on[a-z]{4,25}(\s|%20)*(=|%3d))</url>
     <description>FinGuard: XSS attempt from $(srcip): $(url)</description>
     <mitre>
       <id>T1190</id>
+    </mitre>
+    <group>web,attack,finguard_web_attack,</group>
+  </rule>
+
+  <!-- Encoded plain letters (%55NION) or double encoding (%253C). No honest client
+       of this API does that: it is a payload hiding from the signatures above. -->
+  <rule id="100215" level="7">
+    <if_sid>100200</if_sid>
+    <url type="pcre2">(?i)(%(4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a])|%25(25)*[0-9a-f]{2})</url>
+    <description>FinGuard: obfuscated URL from $(srcip): $(url)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1027</id>
     </mitre>
     <group>web,attack,finguard_web_attack,</group>
   </rule>
@@ -256,6 +312,18 @@
       <id>T1595.002</id>
     </mitre>
     <group>web,recon,finguard_web_attack,</group>
+  </rule>
+
+  <!-- Nginx could not parse the request (e.g. a traversal above the site root).
+       The URL is empty then; "raw" holds the request line. -->
+  <rule id="100216" level="6">
+    <if_sid>100200</if_sid>
+    <status>^400$</status>
+    <description>FinGuard: malformed request from $(srcip): $(raw)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>web,attack,finguard_web_attack,</group>
   </rule>
 
   <rule id="100214" level="10" frequency="5" timeframe="120">
@@ -316,6 +384,30 @@
       <id>T1190</id>
     </mitre>
     <group>web,</group>
+  </rule>
+
+  <!-- ===== T07 / T11: server errors ===== -->
+  <!-- A 500 is an app bug: the request died before the app could log it, so this
+       line may be the only trace of an attack. -->
+  <rule id="100250" level="7">
+    <if_sid>100200</if_sid>
+    <status>^500$</status>
+    <description>FinGuard: application error 500 on $(url) from $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>web,</group>
+  </rule>
+
+  <rule id="100251" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100250</if_matched_sid>
+    <same_srcip />
+    <description>FinGuard: 5+ application errors triggered from $(srcip) in 2 minutes - attack the app does not log?</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1499</id>
+    </mitre>
+    <group>web,attack,</group>
   </rule>
 
   <!-- ================= Container feed (finguard.docker.v1, T10) ================= -->

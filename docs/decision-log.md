@@ -180,3 +180,14 @@ bookmark reloaded eight times stays quiet.
 **Decision:** No rule yet. `simulations/slow_brute_force.py` proves the gap, and rule ID
 100114 is reserved.
 **Why:** The plan keeps it for Phase 4, to show a gap being found, measured and closed.
+
+## D-024 Slow brute force: 8 failures per account per hour, level 9 (2026-12-25)
+**Supersedes:** D-023. **Decision:** rule 100114 counts per username, from any IP.
+**Why:** see `docs/evaluation.md` section 2. Level 9 because a forgetful user can reach it.
+**Rejected:** 20 per hour per IP (the first plan): the tested attack succeeds on try 13.
+
+## D-025 "Success after an attack" follows the account, not the IP (2026-12-25)
+**Decision:** 100113 fires when the *attacked account* logs in, from any IP. Only after
+stuffing (100117) is the IP used, because the account that works is a new one.
+**Why:** Removes the false alarm for other customers behind the same IP, and catches an
+attacker who logs in from a different IP.
