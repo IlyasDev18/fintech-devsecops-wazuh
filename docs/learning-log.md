@@ -41,3 +41,8 @@ Problems hit and how they were solved. This becomes the best part of the report.
 | 2026-12-25 | Slow brute force script crashed with "broken pipe" | Its 15 s pause equals Nginx's `keepalive_timeout` | New connection per try |
 | 2026-12-25 | Rule tests took 105 s | One logtest session per case, and the manager loads the rules serially (~2 s each) | Share 4 sessions, with unique IPs and users per case: 7 s |
 | 2026-12-25 | Trivy gate failed with no finding | Vulnerability database download timed out on a slow line | Download once with `--download-db-only --timeout 45m`, then run the gates |
+| 2026-12-25 | 7 of 8 parallel wrong passwords returned 500 and left no security event | Two requests inserted the same `login_throttle` row; SQLite tests run one at a time and never saw it | `SELECT ... FOR NO KEY UPDATE` on the user after the hash check. **Lesson: an unhandled error is also a logging gap; test concurrency on the real database** |
+| 2026-12-25 | Attacker containers could open the Wazuh API, indexer and dashboard | Compose publishes on 0.0.0.0 by default, reachable from every container through the host | Bind to 127.0.0.1. **Lesson: test isolation from the attacker's side** |
+| 2026-12-25 | SQL injection hidden behind 1,500 `/**/` was not detected | Nested quantifiers exhausted PCRE2, which then reports "no match" | Possessive quantifiers. **Lesson: a regex that can blow up is an evasion** |
+| 2026-12-25 | Path traversal above the site root raised nothing | Nginx answers 400 with an empty `$request_uri` | Log `$request` as `raw`, rule 100216 |
+| 2026-12-25 | Distributed brute force missed in 1 of 5 live runs | The rule needed all 12 tries, and one hit the rate limit | Lower threshold. **Lesson: passing once is not a margin** |

@@ -191,3 +191,16 @@ bookmark reloaded eight times stays quiet.
 stuffing (100117) is the IP used, because the account that works is a new one.
 **Why:** Removes the false alarm for other customers behind the same IP, and catches an
 attacker who logs in from a different IP.
+
+## D-026 SIEM credentials and ports (2026-12-25)
+**Decision:** `monitoring/secure.sh` creates all Wazuh credentials outside the repo and
+the override file binds the ports to 127.0.0.1 (agent ports: Docker bridge).
+**Why:** The attacker network could reach the SIEM with public default passwords.
+**Rejected:** Editing the cloned upstream files (lost on upgrade); passwords in the
+override file (would be committed).
+
+## D-027 Host helpers as systemd user services (2026-12-25)
+**Decision:** `scripts/install_services.sh` installs the container monitor and hourly log
+rotation as user units, with linger so that they start at boot.
+**Why:** The monitor silently stayed off after a reboot. User units need no root.
+**Note:** the user is in the `docker` group, which already equals root on this host.

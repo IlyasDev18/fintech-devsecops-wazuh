@@ -98,25 +98,29 @@ All of `deploy/secrets/` is git-ignored, and Gitleaks scans the full history in 
 
 Run it with `scripts/docker_bench.sh`. It pins the official
 docker-bench-security v1.6.1, runs it read-only against the host and the
-`finguard` containers, and saves `docs/reports/phase2/docker-bench.log`.
+`finguard` containers, and saves `docs/reports/phase2/docker-bench-console.txt`.
 
-> **Status: not run yet.** The audit container needs host-level access (host
-> PID namespace, Docker socket, `/etc`), so it has to be started by the
-> machine's owner. Run the script, then fill in the table below from the log.
+**Result (2026-12-25):** 117 checks, score 2 on the first run, **6 after the fixes**.
 
-What to expect, and how to read it:
+| Finding | Before | After | Fix |
+|---------|--------|-------|-----|
+| 5.14 ports bound to 0.0.0.0 | 6 | 0 | Wazuh bound to 127.0.0.1 / the Docker bridge (section 8) |
+| 5.11 no memory limit | 3 | 0 | limits on the Wazuh containers |
+| 5.12 no CPU limit | 7 | 3 | limits on the agent and attackers; the Wazuh stack is left free |
 
-| CIS section | Expected | Why / response |
-|-------------|----------|----------------|
-| 1 Host configuration (auditd rules, separate partition for `/var/lib/docker`) | WARN | WSL2 dev VM, no auditd. Out of scope (threat model §1: the host OS is out of scope). A production host would add auditd rules for the Docker files. |
-| 2 Daemon (`icc`, `userns-remap`, `live-restore`, `no-new-privileges` default, authorization plugin) | some WARN | Daemon-wide settings, deliberately left at defaults on a shared dev machine. Compensated per container: `no-new-privileges` and `cap_drop ALL` are set on every service, and app-net is internal. |
-| 4 Images (4.1 user, 4.5 content trust, 4.6 healthcheck) | app/nginx/attacker PASS on 4.1; agent WARN | Agent runs as root (accepted risk). Content trust is not enabled: images are pinned by tag, scanned by Trivy, and built in CI. |
-| 5 Runtime (5.4 privileged, 5.10 memory, 5.11 CPU, 5.12 read-only, 5.25 no-new-privileges, 5.28 pids) | PASS for app/nginx/db/attackers | Settings shown in §1. Expected WARN: agent 5.12 (writable FS), 5.7 for the published ports. |
+Remaining warnings and the decision taken:
 
-| Result (fill in after the run) | Value |
-|-------------------------------|-------|
-| Score / checks | |
-| Notable WARN and the decision taken | |
+| CIS section | Why it stays |
+|-------------|--------------|
+| 1.1 auditd rules, separate partition for `/var/lib/docker` | WSL2 dev VM without auditd; the host OS is out of scope (threat model section 1). |
+| 2 daemon settings (`icc`, `userns-remap`, `live-restore`, authorization plugin, userland proxy) | Daemon-wide, would affect every other project on this machine. Compensated per container: `no-new-privileges`, `cap_drop: ALL`, internal app-net. |
+| 4.1 root user: agent, Wazuh manager, Postgres | Agent and manager need it. Postgres starts as root and drops to `postgres`. |
+| 4.5 content trust | Images are pinned by tag and scanned by Trivy. |
+| 4.6 health check on the attacker image | Idle tool box. |
+| 5.2 / 5.3 AppArmor, SELinux | Not available in the WSL2 kernel. |
+| 5.8 / 5.9 port 443 | Dashboard, on 127.0.0.1 only. |
+| 5.13, 5.26, 5.27, 5.29 | Official Wazuh images: writable, no `no-new-privileges`, no health check, no PID limit. The SIEM is assumed trusted. The agent also needs a writable filesystem. |
+| 5.15 restart policy | `unless-stopped` is wanted: the lab must come back after a restart. |
 
 ## 7. Supply chain (CI)
 
@@ -124,3 +128,20 @@ See `docs/ci-pipeline.md`: Gitleaks, Semgrep, Bandit, Trivy (lock file +
 image), Hadolint and Checkov are failing gates. Actions are pinned by commit
 SHA, tool images by version, the workflow token is read-only by default, and
 `packages: write` is granted only to the deploy job, which pushes only from main.
+
+## 8. The SIEM itself (Phase 4)
+
+Found in the Phase 4 review: the official Wazuh compose publishes every port on
+0.0.0.0 with public default passwords. The **attacker containers could reach the
+indexer, the API and the dashboard** through the Docker host address, log in with a
+default account and delete the alerts about themselves.
+
+| Control | Verified from attacker1 / the host |
+|---------|------------------------------------|
+| Indexer 9200, API 55000, dashboard 443 on 127.0.0.1 only | attacker1: connection refused on all three |
+| Random passwords for `admin`, `kibanaserver`, `wazuh-wui` (`monitoring/secure.sh`), stored in a 0700 folder outside the repo | old passwords: 401; new: 200 |
+| Upstream demo users removed (kibanaro, logstash, readall, snapshotrestore) | 401 |
+| Agent enrollment needs a password (Docker secret `wazuh_enroll`) | attacker1: `ERROR: Invalid password`; agent with the secret enrolls |
+
+Port 1514 / 1515 stay reachable from containers, because the agent needs them. 1514
+only accepts agents that hold a key.

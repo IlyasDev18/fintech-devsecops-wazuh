@@ -28,13 +28,13 @@ deploys" requirement.
 
 | Gate | Tool (pinned) | Scans | Fails on | Threat |
 |------|---------------|-------|----------|--------|
-| secrets | Gitleaks v8.30.1 | entire git history (`fetch-depth: 0`); locally also uncommitted changes | any finding not in `.gitleaksignore` | T08 |
+| secrets | Gitleaks v8.30.1 | entire history of the pushed branch (`fetch-depth: 0`); locally also uncommitted changes | any finding not in `.gitleaksignore` | T08 |
 | sast | Semgrep 1.188.0 (`p/python`, `p/owasp-top-ten`, `p/dockerfile`) + Bandit 1.9.4 | our code, Dockerfiles, nginx.conf | any Semgrep blocking finding; Bandit medium+ severity **and** confidence | T07 |
 | deps | Trivy 0.77.0 `fs` | `app/requirements.txt` (hashed lock) | HIGH/CRITICAL with a fix available | T09 |
 | image | Trivy 0.77.0 `image` | the built app image (OS + Python packages) | HIGH/CRITICAL with a fix available | T09 |
 | dockerfile | Hadolint v2.15.1 | 3 Dockerfiles | warnings and above | T09/T10 |
 | iac | Checkov 3.4.14 | Dockerfiles, the workflow, secrets framework | any failed check | T08-T10 |
-| tests | pytest (from the hashed lock) | 56 behaviour + log-contract tests | any failure | all |
+| tests | pytest (from the hashed lock) | 60 behaviour + log-contract tests | any failure | all |
 | deploy | Docker Compose | real stack (TLS, hardened) on the runner | smoke test or log-contract check fails | - |
 
 **Why "with a fix available" (`--ignore-unfixed`):** a CVE with no fixed version
@@ -104,10 +104,21 @@ job turns red while `deploy` is skipped.
 - Checkov's `github_actions` framework checks the workflow itself (60 checks passed).
 - Reports uploaded as artifacts (30 days) on success **and** failure.
 
-## Not done yet (needs a remote)
+## Status on GitHub
 
-The repo has no GitHub remote yet, so the workflow has only been validated
-locally: same script, same pinned tools. Once pushed:
-1. Check that the first run is green on `main`.
-2. Push a branch with a fake secret and keep the red run as a screenshot for the report.
-3. Optional: protect `main` and require the `gate (*)` and `deploy` checks.
+The workflow runs on every push and is green on `main` (first run 2026-12-06).
+
+Red run for the report, still to do:
+```bash
+git switch -c demo-secret
+echo "API_SECRET_KEY = \"$(openssl rand -hex 20)\"" >> app/finguard/config.py   # random, not a real key
+git commit -am "demo: hardcoded secret"
+git push -u origin demo-secret      # gate (secrets) turns red, deploy is skipped
+# after the screenshot
+git switch main && git push origin --delete demo-secret && git branch -D demo-secret
+```
+
+The gate scans the pushed branch only (`--log-opts=HEAD`). Before 2026-12-25 it scanned
+every branch, so this demo would have turned `main` red as well.
+
+Optional: protect `main` and require the `gate (*)` and `deploy` checks.

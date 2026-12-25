@@ -1,4 +1,4 @@
-# FinGuard Threat Model (v0.3, Phase 3)
+# FinGuard Threat Model (v0.4, Phase 4)
 
 Status: the "control" column is complete for every threat (Phase 2). The
 "detection" column names the Wazuh rules (Phase 3, docs/detection.md). Each control names
@@ -10,8 +10,8 @@ In scope: the FinGuard API (auth, accounts, transfers, history, admin), its
 PostgreSQL database, the Nginx reverse proxy, the container deployment, the
 CI/CD pipeline and the logging path to the SIEM.
 
-Out of scope: the Docker host OS / WSL itself, the Wazuh stack's own security
-(assumed trusted), physical access, social engineering, real payment rails.
+Out of scope: the Docker host OS / WSL itself, the Wazuh images themselves
+(assumed trusted; their network exposure and credentials are covered in docs/hardening.md section 8), physical access, social engineering, real payment rails.
 
 Assets, by value:
 1. Account balances and transfer integrity
@@ -72,7 +72,7 @@ Trust boundaries (where checks must happen):
 | T07 | All inputs | T/I | SQL injection, XSS, malformed input | ORM (parameterized), strict Pydantic schemas, `extra="forbid"`, JSON-only API; Semgrep + Bandit in CI; CSP `default-src 'none'` | 100160; 100210-100216; 100221 endpoint scan; 100250-100251 server errors | 1 ✅ 2 ✅ |
 | T08 | Repo / image | I | Secrets committed to git or baked into images | Docker secrets (files, never env values or image layers); `.gitignore`; **Gitleaks gate on the full git history** (a branch with a secret fails: `docs/reports/phase2/gate-run-secret-branch-FAIL.txt`); reviewed false positives pinned by fingerprint in `.gitleaksignore` | CI gate | 2 ✅ |
 | T09 | Dependencies | T/E | Vulnerable library or base image | Full tree pinned **with sha256 hashes** (`--require-hashes`); **Trivy gates** on the lock file and on the built image (HIGH/CRITICAL with a fix fail the build); base pulled fresh + Debian security updates at build; pip removed from the runtime image; Hadolint + Checkov on Dockerfiles and the workflow; actions pinned by commit SHA | CI gate | 2 ✅ |
-| T10 | Containers | E/T | Container compromise, file changes in the app, unexpected processes | Non-root numeric users, cap_drop ALL, no-new-privileges, **read-only root FS on app, Nginx, Postgres and attackers**, pids/memory/CPU limits, internal app-net, healthchecks | 100170; 100301-100305 containers; 100310 file integrity | 1 ✅ 2 ✅ |
+| T10 | Containers | E/T | Container compromise, file changes in the app, unexpected processes | Non-root numeric users, cap_drop ALL, no-new-privileges, **read-only root FS on app, Nginx, Postgres and attackers**, pids/memory/CPU limits, internal app-net, healthchecks | 100170; 100301-100307 containers; 100310 file integrity | 1 ✅ 2 ✅ |
 | T11 | Logs | R/T | Log tampering or log injection to hide an attack | JSON serializer (no forged lines), truncation, read-only mount for the agent, log folder writable only by its producer; contract checked in CI (`check_log_contract.py`) | 100320 (log truncated) | 1 ✅ (partial) |
 | T12 | Proxy / API | D | Request flooding, slow requests, large bodies | Body limit 64k; **rate limits** (login/register 10/min, API 20/s per IP, bursts 20/40) and **20 connections per IP** → 429; header/body/send timeouts 10 s (slowloris), upstream timeouts; container memory/CPU/pids limits; DB pool | 100230 → 100231 | 2 ✅ |
 | T13 | Proxy | S | Spoofing source IP through X-Forwarded-For; Host header injection | Nginx overwrites XFF; app trusts it only from 172.28.20.10; **Host header allowlist** (unknown Host → 421, never echoed in redirects or sent upstream) | 100240 (unknown Host); XFF verified by test | 1 ✅ 2 ✅ |
@@ -116,7 +116,7 @@ Trust boundaries (where checks must happen):
   capabilities trimmed. Documented exceptions in Semgrep/Checkov.
 - **Row locks are not covered by the unit tests** (SQLite ignores
   `FOR UPDATE`). They are verified on PostgreSQL in the running stack with
-  `simulations/race_transfer.py`: 10 parallel transfers of 200 from 1,000 →
+  `simulations/race_transfer.py` and `smoke_test.py` (parallel logins): 10 parallel transfers of 200 from 1,000 →
   exactly 5 succeed, balance 0.00 (2026-12-05).
 - ~~Log folder permissions~~ resolved by D-010: the repo is on the WSL
   filesystem, log folders are writable only by their producing container user,

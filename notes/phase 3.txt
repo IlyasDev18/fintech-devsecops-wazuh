@@ -2,7 +2,7 @@
  FinGuard - PHASE 3 NOTES: Detection engineering and attack simulation
 ================================================================================
  Date      : 2026-12-25
- Status    : DONE locally. Nothing committed yet.
+ Status    : DONE locally. Committed.
  Done when : each script runs from an attacker container, fails against the app,
              and produces its expected alert, or is recorded as missed
              -> PROVEN: 18/18 live scenarios (17 as designed, 1 recorded as missed)

@@ -25,7 +25,7 @@ Single events stay at level 3-8, except host events that are serious on their ow
 | 100110 | 5 | Login failure | single | T01 | - |
 | 100111 | 10 | Brute force | 10 failures / 120 s, same IP | T01 | T1110.001 |
 | 100115 | 11 | Credential stuffing | same, different usernames | T01 T02 | T1110.004 |
-| 100116 | 11 | Distributed brute force | 6 failures / 300 s, same username, different IPs | T01 | T1110.001 |
+| 100116 | 11 | Distributed brute force | same username from several IPs, 300 s; fires at about the 10th failure | T01 | T1110.001 |
 | 100114 | 9 | Slow brute force | 8 failures / 3600 s, same username, any IP | T01 | T1110.001 |
 | 100113 | 13 | Attacked account logs in | success on a username attacked in the last 3600 s (100111, 100114, 100116), any IP | T01 | T1110, T1078 |
 | 100117 | 12 | Login from a stuffing IP | success, same IP as 100115, 300 s | T01 | T1110.004, T1078 |
@@ -48,6 +48,7 @@ Single events stay at level 3-8, except host events that are serious on their ow
 | 100301 | 8 | `docker exec` in app, Nginx, database or agent | single | T10 | T1609 |
 | 100302 | 10 | Process not on the container's allowlist | single | T10 | T1059 |
 | 100303 | 12 | Foreign container on a FinGuard network | single | T10 | T1610 |
+| 100306 / 307 | 8 / 3 | Container monitor stopped / started | single | T10 | T1562.001 |
 | 100304 / 305 | 5 / 3 | Container stopped / started | single | T10 | T1489 |
 | 100310 | 10 | Deployed file added, changed or deleted | single | T10 | T1565.001 |
 | 100320 | 12 | Security log truncated | single | T11 | T1070.002 |
@@ -67,7 +68,7 @@ account. Against several accounts it fires at the 10th.
 
 | Test | What it proves | Time |
 |------|----------------|------|
-| `python3 monitoring/tests/test_rules.py` | 80 cases through `wazuh-logtest`. Each correlation fires at its threshold and stays quiet one event below it, or for a harmless variation. Includes an evasion round | ~10 s |
+| `python3 monitoring/tests/test_rules.py` | 85 cases through `wazuh-logtest`. Each correlation fires at its threshold and stays quiet one event below it, or for a harmless variation. Includes an evasion round | ~10 s |
 | `python3 monitoring/tests/run_simulations.py` | 18 live scenarios through the whole chain: expected alerts present, wrong ones absent, attack refused by the app | ~3.5 min (`--quick`: ~1.5 min) |
 
 "Normal use" is one of the live scenarios. A customer who makes one of each
@@ -87,5 +88,5 @@ window of the fast rule.
 | Processes that live less than 5 s | The process list is polled | Falco (stretch) sees every process |
 | Truncated log that grows back within 5 s | Size is checked every 5 s | Accepted for the lab |
 | Repeated alerts after a truncation | The agent reads the shortened file again from the start, so old events are alerted twice | Check the event's own `ts` field |
-| Container monitor not running | `docker_watch.py` is started by hand and does not survive a reboot; nothing alerts when it stops | Phase 4: systemd user service + heartbeat |
+| Container monitor killed with SIGKILL | A normal stop raises 100306, a hard kill does not | systemd restarts it within 5 s (100307 shows the restart) |
 | Development on the lab machine | Editing `app/` or running `docker exec` raises 100310 / 100301 | Expected: the working copy is the "deployed" copy here |

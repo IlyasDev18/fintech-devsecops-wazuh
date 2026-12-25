@@ -1,0 +1,23 @@
+================================================================================
+ FinGuard - PHASE 4 NOTES: Evaluation, tuning, fixes
+================================================================================
+ Date      : 2026-12-25
+ Status    : Evaluation DONE. Report, demo script and rehearsal still to do.
+
+ 1. DONE
+ [x] Slow brute force closed (rule 100114), measured before / after
+ [x] Shared-IP false alarm fixed (100113 follows the account)
+ [x] Coverage matrix, false positives, evasion round  -> docs/evaluation.md
+ [x] App bugs that hid attacks from the SIEM fixed     -> docs/evaluation.md section 6
+ [x] Wazuh: default passwords gone, ports closed       -> docs/hardening.md section 8
+ [x] Docker Bench run, score 2 -> 6                    -> docs/hardening.md section 6
+ [x] Container monitor and log rotation start on their own
+
+ 2. NEED YOU
+ [ ] git push, then check that the run is green
+ [ ] Red run: commands in docs/ci-pipeline.md, "Status on GitHub"
+ [ ] Decide whether FinGuard_Project_Brief.pdf may stay in the public git history
+
+ 3. REMEMBER
+   Wazuh login : admin, password in ~/finguard-siem/private/passwords.env
+   New machine : monitoring/setup.sh, then monitoring/secure.sh

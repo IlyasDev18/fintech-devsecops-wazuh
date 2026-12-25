@@ -137,6 +137,7 @@ A request with an unknown `Host` header is answered **421** and never reaches th
 | container.rogue | image, network | 100303 |
 | container.stop | service, exit_code | 100304 |
 | container.start | service, image | 100305 |
+| monitor.stop / monitor.start | - | 100306 / 100307 |
 
 ## Rules for producers
 

@@ -51,11 +51,14 @@ scripts/init_host.sh
 
 # 2. SIEM (once: setup; then up/down as needed)
 #    setup.sh puts the official Wazuh files in ~/finguard-siem/wazuh-docker
-#    (native WSL filesystem, not the repo). The first up downloads ~2-3 GB of images.
-cd monitoring && ./setup.sh && ./up.sh && cd ..
+#    (native WSL filesystem, not the repo). secure.sh replaces every default password
+#    and starts the SIEM; the first start downloads ~2-3 GB of images.
+#    Later: monitoring/up.sh and monitoring/down.sh
+cd monitoring && ./setup.sh && ./secure.sh && cd ..
 
 # 3. Application stack
 cd deploy && docker compose up -d --build
+../scripts/install_services.sh    # container monitor + log rotation, start on their own
 
 # 4. Check that everything works (every endpoint, through TLS)
 docker compose exec attacker1 python /sims/smoke_test.py
@@ -64,10 +67,11 @@ docker compose exec attacker1 python /sims/smoke_test.py
 docker compose exec attacker1 python /sims/brute_force.py --setup --crack
 ```
 
-Open the Wazuh dashboard at **https://localhost** (self-signed certificate).
+Open the Wazuh dashboard at **https://localhost** (self-signed certificate), user
+`admin`, password: `SIEM_ADMIN_PASSWORD` in `~/finguard-siem/private/passwords.env`.
 In **Threat Hunting**, filter on `rule.groups: finguard`. You should see rules
-100110 (each failure), 100111 (brute force, T1110.001) and 100113 (success after
-brute force, T1110).
+100110 (each failure), 100114 and 100111 (brute force, T1110.001) and 100113
+(attacked account logged in, T1110).
 
 The app is also reachable from your browser at **https://localhost:8443**
 (http://127.0.0.1:8080 redirects there). The certificate comes from the lab CA
@@ -105,15 +109,16 @@ Create an admin (there is no API for it):
 | Agent status | `docker compose -f deploy/docker-compose.yml logs -f wazuh-agent` |
 | **Rule tests** (offline, ~10 s) | `python3 monitoring/tests/test_rules.py` |
 | **All attacks + alert check** (live, ~3.5 min) | `python3 monitoring/tests/run_simulations.py` (`--quick` skips the slow brute force) |
-| Container monitor (start it after each reboot) | `scripts/docker_watch.py start` / `status` / `stop` |
+| Container monitor + log rotation | `scripts/install_services.sh` once; then `systemctl --user status finguard-watch` |
+| New Wazuh passwords | `monitoring/secure.sh --rotate` |
 | Test rules against sample lines | `monitoring/logtest.sh` |
 | Apply rule changes | `monitoring/reload-rules.sh` |
 | Stop everything | `docker compose -f deploy/docker-compose.yml down && monitoring/down.sh` |
 
 ## Security notes
 
-- Change the Wazuh default passwords before showing the stack to anyone
-  (see the wazuh-docker documentation, "Change the password of Wazuh users").
+- `monitoring/secure.sh` replaces all default Wazuh credentials and `up.sh` refuses
+  to start without it. The dashboard, API and indexer listen on 127.0.0.1 only.
 - `deploy/secrets/` (incl. the TLS CA key) and `monitoring/wazuh-docker/` (certificates) are git-ignored.
 - Every push runs the DevSecOps pipeline (`docs/ci-pipeline.md`): secrets, SAST,
   dependency and image scans, Dockerfile/IaC checks and tests must all pass
@@ -124,7 +129,7 @@ Create an admin (there is no API for it):
 | Phase | Content | Status |
 |-------|---------|--------|
 | 1. Foundation & skeleton | Threat model draft, log contract, register/login, networks, Nginx, Wazuh ingestion, first rules | ✅ |
-| 2. Secure build & DevSecOps | Accounts, transfers, admin; CI gate (SAST, secrets, Trivy, Hadolint, Checkov); TLS, rate limiting, hardening | ✅ (Docker Bench run pending) |
+| 2. Secure build & DevSecOps | Accounts, transfers, admin; CI gate (SAST, secrets, Trivy, Hadolint, Checkov); TLS, rate limiting, hardening | ✅ |
 | 3. Detection engineering | 8-10 rules, attacker scripts per threat, MITRE mapping, FIM/Docker events | ✅ (`docs/detection.md`) |
 | 4. Evaluation & delivery | Coverage matrix, gap tuning, report, demo | Evaluation ✅ (`docs/evaluation.md`), report + demo to do |
 
