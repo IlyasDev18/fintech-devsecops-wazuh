@@ -86,6 +86,10 @@ CASES: list[tuple[str, list[str], set[int], set[int]]] = [
     ("success after stuffing", [login(f"user{i}") for i in range(10)] + [login("user99", ok=True)],
      {100115, 100117}, {100113}),
     ("distributed brute force", [login(ip=ip) for _ in range(6) for ip in (A, B)], {100116}, {100111}),
+    ("distributed, by an IP that was just stuffing",
+     [login(f"n{i}", B) for i in range(9)] + [login(ip=ip) for _ in range(6) for ip in (A, B)],
+     {100115, 100116}, set()),
+    ("distributed: own typos on phone and laptop", [login(ip=ip) for ip in (A, B, A, B, A, B)], set(), {100116}),
     ("two IPs, different accounts", [login(u, ip) for _ in range(6) for u, ip in (("a", A), ("b", B))],
      set(), {100116, 100111}),
 
@@ -152,6 +156,7 @@ CASES: list[tuple[str, list[str], set[int], set[int]]] = [
     ("docker: process", [docker("container.process", command="nc -l")], {100302}, set()),
     ("docker: rogue", [docker("container.rogue", image="alpine", network="finguard_app-net")], {100303}, set()),
     ("docker: stop", [docker("container.stop", exit_code="137")], {100304}, set()),
+    ("docker: monitor stopped", [docker("monitor.stop"), docker("monitor.start")], {100306, 100307}, set()),
     ("docker: start", [docker("container.start")], {100305}, set()),
 ]
 
@@ -169,6 +174,9 @@ CASES += [
     ("evasion: slash before XSS event", [web("/x?q=%3Cbody/onpageshow=alert(1)%3E")], {100211}, set()),
     ("evasion: double-encoded traversal", [web("/%252e%252e%252fetc")], {100215}, set()),
     ("evasion: backslash traversal", [web("/..%5c..%5cwindows")], {100212}, set()),
+    ("evasion: padding that exhausts the regex", [web("/x?q=union" + "/**/" * 1500 + "x&b=1'+or+1=1")],
+     {100210}, set()),
+    ("evasion: payload after a long URL", [web("/x?q=" + "a" * 7500 + "'+or+1=1")], {100210}, set()),
     ("evasion: IDOR repeated on 4 accounts", [idor(i % 4) for i in range(12)], set(), {100131}),
     ("evades: browser user agent, one clean request", [web("/robots.txt", ua="Mozilla/5.0")], {100220}, {100213}),
     ("evades: 7 tries per hour on one account", [login()] * 7 + [login(ok=True)], {100112}, {100113, 100114}),
