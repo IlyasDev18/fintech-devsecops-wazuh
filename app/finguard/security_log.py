@@ -130,7 +130,10 @@ def _clean(value: Any) -> Any:
     if isinstance(value, StrEnum):
         return value.value
     if isinstance(value, str):
-        return value[:MAX_STR]
+        # NUL and lone surrogates are legal in Python and JSON escapes, but the
+        # SIEM's decoder rejects or cuts such a line, which would hide the event.
+        value = value[:MAX_STR].replace("\x00", "\ufffd")
+        return value.encode("utf-8", "replace").decode("utf-8")
     return value
 
 

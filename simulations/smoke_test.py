@@ -8,10 +8,13 @@ HTTP answers. scripts/check_log_contract.py then checks the log lines.
 
 from __future__ import annotations
 
+import concurrent.futures as cf
 import sys
 import uuid
 
-from common import TARGET, session
+import requests
+
+from common import TARGET, USER_AGENT, session
 
 FAILURES: list[str] = []
 PASSWORD = "Smoke-Test-Passw0rd!"
@@ -47,6 +50,21 @@ def transfer(token: str, src: int, dst: int, amount: str, key: str | None = None
                 headers={"Idempotency-Key": key or uuid.uuid4().hex})
 
 
+def parallel_failures(count: int = 5) -> list[int]:
+    """Wrong passwords at the same moment on a fresh account (needs PostgreSQL to matter)."""
+    name = "smoke_" + uuid.uuid4().hex[:8]
+    call("POST", "/api/auth/register", json={"username": name, "password": PASSWORD})
+
+    def attempt(_: int) -> int:
+        with requests.Session() as s:
+            s.headers["User-Agent"] = USER_AGENT
+            return s.post(f"{TARGET}/api/auth/login", json={"username": name, "password": "wrong"},
+                          timeout=15).status_code
+
+    with cf.ThreadPoolExecutor(count) as pool:
+        return list(pool.map(attempt, range(count)))
+
+
 def main() -> int:
     print(f"=== Smoke test -> {TARGET}")
     check("health (via nginx)", call("GET", "/nginx-health"), 200)
@@ -70,6 +88,12 @@ def main() -> int:
     check("logout", call("POST", "/api/auth/logout", alice), 204)
     check("token after logout", call("GET", "/api/auth/me", alice), 401)
     check("bob still fine", call("GET", f"/api/accounts/{bob_acc}", bob), 200)
+
+    check("NUL byte in username", call("POST", "/api/auth/login", json={"username": "a\x00b", "password": "x"}), 401)
+    codes = parallel_failures()
+    print(f"  [{'ok' if set(codes) == {401} else 'FAIL'}] parallel wrong passwords: {codes} (expected all 401)")
+    if set(codes) != {401}:
+        FAILURES.append("parallel wrong passwords")
 
     print(f"\n{'FAILED: ' + ', '.join(FAILURES) if FAILURES else 'All smoke checks passed'}")
     return 1 if FAILURES else 0

@@ -137,3 +137,38 @@ def test_token_with_alg_none_is_rejected(client, events):
     forged = f'{b64({"alg": "none", "typ": "JWT"})}.{b64({"sub": "1", "role": "admin"})}.'
     assert client.get("/api/auth/me", headers=bearer(forged)).status_code == 401
     assert only(events(), "auth.token")["outcome"] == "failure"
+
+
+def test_login_with_nul_byte_is_a_logged_failure(client, events):
+    # PostgreSQL refuses NUL in text: this was a 500 without any log event.
+    r = client.post("/api/auth/login", json={"username": "a\x00b", "password": "x"})
+    assert r.status_code == 401
+    event = only(events(), "auth.login")
+    assert event["reason"] == "unknown_user"
+    assert "\x00" not in event["attempted_user"]
+
+
+def test_attempted_user_is_logged_in_lower_case(client, registered, events):
+    client.post("/api/auth/login", json={"username": registered.upper(), "password": "bad"})
+    assert only(events(), "auth.login")["attempted_user"] == registered
+
+
+def test_revoked_token_stays_revoked_during_the_leeway(client, registered):
+    # exp has passed by 5 s, but the 10 s leeway still accepts the token.
+    from datetime import timedelta
+
+    from finguard.security import create_access_token, decode_access_token
+
+    user_id = client.get("/api/auth/me", headers=bearer(login_token(client, registered))).json()["id"]
+    old = create_access_token(user_id, "customer", ttl=timedelta(seconds=-5))
+    assert decode_access_token(old)
+    assert client.post("/api/auth/logout", headers=bearer(old)).status_code == 204
+    # Any other logout runs the purge.
+    client.post("/api/auth/logout", headers=bearer(login_token(client, registered)))
+    assert client.get("/api/auth/me", headers=bearer(old)).status_code == 401
+
+
+def test_lone_surrogate_never_reaches_the_log():
+    from finguard.security_log import _clean
+
+    assert _clean("a\ud800b") == "a?b"

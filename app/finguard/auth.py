@@ -15,7 +15,13 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .db import get_db
 from .models import Account, LoginThrottle, RevokedToken, User
-from .security import create_access_token, decode_access_token, hash_password, verify_password
+from .security import (
+    JWT_LEEWAY_SECONDS,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 from .security_log import EventType, Outcome, Reason, log_event
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -72,30 +78,47 @@ def register(body: RegisterRequest, request: Request, db: Session = Depends(get_
     return UserResponse(id=user.id, username=user.username, role=user.role)
 
 
+def _lock_throttle(db: Session, user_id: int) -> LoginThrottle | None:
+    """Read the failure counter with the user row locked, until the next commit.
+
+    Without the lock, parallel wrong passwords overwrite each other's count, and
+    the first ones collide on INSERT: a 500 instead of a logged failure, which
+    hid a parallel brute force from the SIEM. Locking happens AFTER the slow
+    Argon2 check, so logins do not queue behind each other.
+    """
+    db.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+    return db.get(LoginThrottle, user_id, populate_existing=True)
+
+
 @router.post("/login", response_model=TokenResponse)
 def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
-    user = db.scalar(select(User).where(User.username == body.username.lower()))
+    # Lower case, like the stored name: otherwise "Alice" and "ALICE" look like
+    # different targets to the SIEM's per-account rules.
+    username = body.username.lower()
+    # PostgreSQL cannot store or compare NUL, so no such user can exist.
+    user = None if "\x00" in username else db.scalar(select(User).where(User.username == username))
 
     if user is None:
         verify_password(None, body.password)  # same cost as a real check
         log_event(request, EventType.AUTH_LOGIN, Outcome.FAILURE, Reason.UNKNOWN_USER,
-                  status=401, attempted_user=body.username)
+                  status=401, attempted_user=username)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, GENERIC_LOGIN_ERROR)
 
     settings = get_settings()
     now = int(time.time())
-    throttle = db.get(LoginThrottle, user.id)
+    password_ok = verify_password(user.password_hash, body.password)
+    throttle = _lock_throttle(db, user.id)
 
     if throttle is not None and throttle.locked_until > now:
         # Locked: same cost and same answer as a bad password (no enumeration,
         # no oracle telling the attacker the lock is on). Even the right
         # password is refused until the lock expires.
-        verify_password(user.password_hash, body.password)
+        db.rollback()
         log_event(request, EventType.AUTH_LOGIN, Outcome.FAILURE, Reason.ACCOUNT_LOCKED,
-                  status=401, attempted_user=body.username)
+                  status=401, attempted_user=username)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, GENERIC_LOGIN_ERROR)
 
-    if not verify_password(user.password_hash, body.password):
+    if not password_ok:
         if throttle is None:
             throttle = LoginThrottle(user_id=user.id, failures=0, window_start=now, locked_until=0)
             db.add(throttle)
@@ -108,15 +131,15 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)) -
             throttle.failures, throttle.window_start = 0, now
         db.commit()
         log_event(request, EventType.AUTH_LOGIN, Outcome.FAILURE, Reason.BAD_PASSWORD,
-                  status=401, attempted_user=body.username,
+                  status=401, attempted_user=username,
                   severity="high" if lock_now else None, lockout_started=lock_now)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, GENERIC_LOGIN_ERROR)
 
     if throttle is not None:
         db.delete(throttle)  # a success resets the counter
-        db.commit()
+    db.commit()  # also releases the row lock
     log_event(request, EventType.AUTH_LOGIN, Outcome.SUCCESS, status=200,
-              user=user.username, user_id=user.id, role=user.role, attempted_user=body.username)
+              user=user.username, user_id=user.id, role=user.role, attempted_user=username)
     return TokenResponse(access_token=create_access_token(user.id, user.role))
 
 
@@ -168,7 +191,12 @@ def logout(request: Request, user: User = Depends(get_current_user),
     """Revoke the presented token (JWTs are stateless, so logout needs a denylist)."""
     payload = request.state.token
     now = int(time.time())
-    db.execute(delete(RevokedToken).where(RevokedToken.expires_at < now))  # housekeeping
+    # Housekeeping. A token is accepted until exp + leeway: purging it at exp would
+    # make a revoked token valid again for those last seconds.
+    db.execute(delete(RevokedToken).where(RevokedToken.expires_at < now - JWT_LEEWAY_SECONDS))
     db.add(RevokedToken(jti=str(payload["jti"]), expires_at=int(payload["exp"])))
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()  # a parallel logout already revoked it: same result
     log_event(request, EventType.AUTH_LOGOUT, Outcome.SUCCESS, status=204)
