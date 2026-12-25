@@ -47,6 +47,11 @@ helps the attacker. Why 8 per hour and not the 20 first planned: this attack suc
 on try 13, and the lockout stops anyone at 15 failures in 15 minutes, so 20 would
 almost never be reached.
 
+Much slower run (2026-12-25, live): one guess every 4 minutes, 8 guesses, then the right
+password. Level 9 at the 8th guess, 29 minutes after the first, and level 13 at the login
+4 minutes later. So the rule keeps its count over at least half an hour. The full 1-hour
+window was not tested, and 7 guesses per hour or fewer still evade it (section 4).
+
 ## 3. False positives
 
 | Case | Phase 3 | Phase 4 |
