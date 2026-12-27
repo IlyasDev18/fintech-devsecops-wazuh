@@ -9,7 +9,7 @@
  [x] Shared-IP false alarm fixed (100113 follows the account)
  [x] Coverage matrix, false positives, evasion round  -> docs/evaluation.md
  [x] App bugs that hid attacks from the SIEM fixed     -> docs/evaluation.md section 6
- [x] Wazuh: default passwords gone, ports closed       -> docs/hardening.md section 8
+ [x] Wazuh: default passwords explain the docker-compose.yml filegone, ports closed       -> docs/hardening.md section 8
  [x] Docker Bench run, score 2 -> 6                    -> docs/hardening.md section 6
  [x] Container monitor and log rotation start on their own
 

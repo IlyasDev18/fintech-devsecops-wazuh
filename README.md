@@ -43,29 +43,72 @@ repo folder. Keep the repo on the **Linux filesystem** (e.g. `~/siem-devsecops`)
 not under `/mnt/c`: file permissions are part of the hardening. In WSL, open it
 in VS Code with `code .` (WSL extension); use **WSL git**, not Windows git.
 
-## Quick start
+## First setup (new machine, once)
 
 ```bash
-# 1. Host preparation (once): secrets, TLS CA + certificate, folder permissions
+# 1. The Wazuh indexer needs this kernel setting (kept after a reboot)
+echo 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-finguard.conf
+sudo sysctl --system
+
+# 2. Host preparation: secrets, TLS CA + certificate, folder permissions
 scripts/init_host.sh
 
-# 2. SIEM (once: setup; then up/down as needed)
-#    setup.sh puts the official Wazuh files in ~/finguard-siem/wazuh-docker
+# 3. SIEM: setup.sh puts the official Wazuh files in ~/finguard-siem/wazuh-docker
 #    (native WSL filesystem, not the repo). secure.sh replaces every default password
 #    and starts the SIEM; the first start downloads ~2-3 GB of images.
-#    Later: monitoring/up.sh and monitoring/down.sh
-cd monitoring && ./setup.sh && ./secure.sh && cd ..
+monitoring/setup.sh
+monitoring/secure.sh
 
-# 3. Application stack
-cd deploy && docker compose up -d --build
-../scripts/install_services.sh    # container monitor + log rotation, start on their own
+# 4. Application stack
+docker compose -f deploy/docker-compose.yml up -d --build
 
-# 4. Check that everything works (every endpoint, through TLS)
-docker compose exec attacker1 python /sims/smoke_test.py
-
-# 5. Attack from attacker1 and watch the alerts
-docker compose exec attacker1 python /sims/brute_force.py --setup --crack
+# 5. Container monitor + log rotation (they start on their own afterwards)
+scripts/install_services.sh
 ```
+
+Then continue with **Test** below. After this, use only **Daily use**.
+
+## Daily use
+
+### Start
+
+```bash
+monitoring/up.sh                                          # SIEM
+docker compose -f deploy/docker-compose.yml up -d         # application stack
+docker ps -a --format 'table {{.Names}}\t{{.Status}}'     # everything should be "Up"
+```
+
+Wazuh can take a few minutes to be ready.
+
+### Test
+
+```bash
+# Every endpoint works, through TLS
+docker compose -f deploy/docker-compose.yml exec attacker1 python /sims/smoke_test.py
+
+# One attack: watch its alerts in the dashboard
+docker compose -f deploy/docker-compose.yml exec attacker1 python /sims/brute_force.py --setup --crack
+
+# Detection rules only (~10 s, no attack is run, but the SIEM must be up)
+python3 monitoring/tests/test_rules.py
+
+# All attacks + alert check
+python3 monitoring/tests/run_simulations.py --quick       # skips the slow brute force
+python3 monitoring/tests/run_simulations.py               # full run, ~3.5 min
+
+# Same security checks as CI
+scripts/security_gate.sh all
+```
+
+### Stop
+
+```bash
+docker compose -f deploy/docker-compose.yml down && monitoring/down.sh
+```
+
+Data (database, alerts) is kept.
+
+### See the alerts
 
 Open the Wazuh dashboard at **https://localhost** (self-signed certificate), user
 `admin`, password: `SIEM_ADMIN_PASSWORD` in `~/finguard-siem/private/passwords.env`.
@@ -80,6 +123,21 @@ in `deploy/secrets/tls/ca.crt`: import it into your browser to trust it, or use
 Requests from the host appear with the Docker gateway IP, so always run
 simulations from the attacker containers.
 
+## Other situations
+
+| Situation | Command |
+|-----------|---------|
+| Dashboard does not open, or the indexer exits | `sysctl vm.max_map_count` must be at least 262144 (see First setup, step 1), then `monitoring/up.sh` |
+| Attacks raise no alerts | `docker exec finguard-siem-wazuh.manager-1 /var/ossec/bin/agent_control -l` must show `finguard-docker-host` as Active; if not, `docker compose -f deploy/docker-compose.yml restart wazuh-agent` |
+| "the container monitor is not running" | `systemctl --user restart finguard-watch` (or `scripts/install_services.sh` if it was never installed) |
+| A container is unhealthy or restarting | `docker compose -f deploy/docker-compose.yml logs --tail 50 <service>` (`app`, `db`, `nginx`, `wazuh-agent`) |
+| Forgot the dashboard password | `grep SIEM_ADMIN_PASSWORD ~/finguard-siem/private/passwords.env` |
+| Changed the app code | `docker compose -f deploy/docker-compose.yml up -d --build app` |
+| Changed `deploy/nginx/nginx.conf` | `docker compose -f deploy/docker-compose.yml up -d --force-recreate nginx` |
+| Changed the detection rules | `monitoring/reload-rules.sh`, then `python3 monitoring/tests/test_rules.py` |
+| TLS certificate expired (valid 397 days) | `scripts/init_host.sh`, then `docker compose -f deploy/docker-compose.yml up -d --force-recreate nginx` |
+| Empty the app database (**deletes all users, accounts and transfers**) | `docker compose -f deploy/docker-compose.yml down && docker volume rm finguard_db_data`, then start again |
+
 ## API (Phase 2)
 
 | Endpoint | Notes |
@@ -92,7 +150,7 @@ simulations from the attacker containers.
 | `GET /api/admin/users`, `GET /api/admin/transfers` | role admin (from the DB) |
 
 Create an admin (there is no API for it):
-`docker compose exec app python -m finguard.manage create-admin <name>`
+`docker compose -f deploy/docker-compose.yml exec app python -m finguard.manage create-admin <name>`
 (asks for the password, minimum 16 characters).
 
 ## Useful commands
@@ -103,11 +161,11 @@ Create an admin (there is no API for it):
 | **Security gate** (same as CI) | `scripts/security_gate.sh all` (or one gate: `secrets`, `sast`, `deps`, `image`, `dockerfile`, `iac`, `tests`) |
 | Change dependencies | edit `app/requirements.in`, then `scripts/lock_deps.sh` |
 | Check a log file against the contract | `scripts/check_log_contract.py deploy/logs/app/app.json` |
-| Double-spend race check | `docker compose exec attacker2 python /sims/race_transfer.py` |
+| Double-spend race check | `docker compose -f deploy/docker-compose.yml exec attacker2 python /sims/race_transfer.py` |
 | Docker Bench (CIS) | `scripts/docker_bench.sh` (privileged read-only audit, see docs/hardening.md) |
 | Follow app security events | `tail -f deploy/logs/app/app.json` |
 | Agent status | `docker compose -f deploy/docker-compose.yml logs -f wazuh-agent` |
-| **Rule tests** (offline, ~10 s) | `python3 monitoring/tests/test_rules.py` |
+| **Rule tests** (no attack run, SIEM must be up, ~10 s) | `python3 monitoring/tests/test_rules.py` |
 | **All attacks + alert check** (live, ~3.5 min) | `python3 monitoring/tests/run_simulations.py` (`--quick` skips the slow brute force) |
 | Container monitor + log rotation | `scripts/install_services.sh` once; then `systemctl --user status finguard-watch` |
 | New Wazuh passwords | `monitoring/secure.sh --rotate` |
