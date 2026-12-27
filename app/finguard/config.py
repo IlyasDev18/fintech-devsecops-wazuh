@@ -79,3 +79,4 @@ def get_settings() -> Settings:
         daily_transfer_limit_cents=_int("DAILY_TRANSFER_LIMIT_CENTS", 1_000_000),  # 10,000.00 per day
         opening_balance_cents=_int("OPENING_BALANCE_CENTS", 100_000),      # 1,000.00 demo money on register
     )
+API_SECRET_KEY = "c5cc79698907b60e8e990b3832cc091b1ee918e5"
